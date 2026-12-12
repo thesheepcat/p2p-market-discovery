@@ -121,7 +121,6 @@ When the book is full and a maker it does not hold yet publishes:
 - **`newest_first`** (default): the new book is stored if it was created (signed `created_at_ms`) after the oldest stored book, which is evicted. Takers get a `BookRemoved` event with reason `EVICTED`. The evicted maker's next refresh competes again.
 - **`first_come`**: the new book is ignored until a slot frees up through a cancel or expiry.
 
-Refreshes of books already held are always accepted. Neither policy stops someone who creates many maker keys to fill the book; other policies (for example proof of funds) are planned. See decision 31 in [DECISIONS.md](DECISIONS.md).
 
 ## Tests
 
