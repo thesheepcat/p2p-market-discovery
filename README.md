@@ -91,7 +91,7 @@ peers = ["/ip4/203.0.113.11/tcp/4002/p2p/12D3KooW..."]   # the other bootstrap n
 # max_sessions = 256
 ```
 
-It never fills up, so joining nodes are not turned away. See decision 30 in [DECISIONS.md](DECISIONS.md) for the design and the testbed comparison.
+It never fills up, so joining nodes are not turned away.
 
 ### Tor mode
 
@@ -139,7 +139,19 @@ cd testing/fuzz && cargo fuzz run decode_envelope -- -max_total_time=120
 
 ## Extended tests
 
-The test network in `testing/testbed` runs 10 to 100+ real `p2p-offers` daemons, either as native processes on `127.0.x.y` addresses or as Docker Compose containers with Tor-like or WAN-like latency. It runs scenarios such as propagation, expiry, cancel, fresh taker, load, churn, adversary, rotation and mass join, and checks each result against a target. See [testing/testbed/README.md](testing/testbed/README.md) for every option and scenario.
+Two test networks run many real `p2p-offers` daemons at once.
+
+| | Testbed | Tor network test |
+| --- | --- | --- |
+| Folder | [testing/testbed](testing/testbed/README.md) | [testing/tor-network](testing/tor-network/README.md) |
+| Transport | clearnet, optionally with Tor-like or WAN-like latency | the public Tor network: every node has its own `tor` and hidden service |
+| Nodes | 10 to 100+, native processes or Docker containers | as many as the machine's CPU allows (70 on 6 cores) |
+| Makers and takers | simulated by `offer-testbed` | the Python gRPC examples, unchanged |
+| Checks | scripted scenarios, each against a target | a monitor that keeps checking books reach every node and every taker |
+
+### Testbed
+
+`testing/testbed` runs scenarios such as propagation, expiry, cancel, fresh taker, load, churn, adversary, rotation and mass join, and checks each result against a target. See [testing/testbed/README.md](testing/testbed/README.md) for every option and scenario.
 
 ```sh
 cargo build --release -p p2p-offers -p offer-testbed
@@ -152,6 +164,23 @@ $T up && $T suite --quick && $T down
 # Docker Compose with Tor-like latency, plus Prometheus and Grafana
 $T generate --nodes 100 --netem tor
 $T build && $T up --monitoring && $T suite && $T down
+```
+
+### Tor network test
+
+`testing/tor-network` runs one container per node, each with its own `tor` and its own daemon in Tor mode, joined through seed nodes. Makers (`maker_grpc.py`) and takers (`taker_grpc.py`) from [satkas-integration/examples](satkas-integration/examples/) run in their own containers, each attached to one node. Every 30 s a monitor reports whether makers keep publishing, every node holds every maker's latest book, how long books take to propagate, and whether every taker receives every maker's updates. Tor's bootstrap is CPU-heavy, so nodes start in batches. See [testing/tor-network/README.md](testing/tor-network/README.md).
+
+```sh
+cd testing/tor-network
+python3 generate.py --nodes 70 --makers 15 --takers 10
+PUID=$(id -u) PGID=$(id -g) docker compose build
+
+# Nodes first (batches of 10, 60 s apart), then makers and takers once every node is up
+PUID=$(id -u) PGID=$(id -g) docker compose up -d $(docker compose config --services | grep -E '^(node-|monitor)')
+PUID=$(id -u) PGID=$(id -g) docker compose up -d $(docker compose config --services | grep -E '^(maker|taker)-')
+
+docker compose logs -f monitor
+docker compose down -v
 ```
 
 ## satkas integration

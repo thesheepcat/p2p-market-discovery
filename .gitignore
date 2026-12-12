@@ -1,5 +1,7 @@
 /target
 testing/testbed/runs/
+testing/tor-network/runs/
+testing/tor-network/docker-compose.yml
 
 # Kept private
 /DECISIONS.md

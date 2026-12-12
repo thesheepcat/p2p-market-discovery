@@ -166,5 +166,4 @@ offer-testbed up --batch 20 --batch-interval-ms 1000   # faster ramp-up
 | Join, 60 nodes at once: dedicated bootstrap nodes (`--bootstrap-mode`) | – | slowest 2.1 s, 0 refused, back to 1 inbound 15 s later |
 | Rotation (60 s interval, 300 s) | – | 3–5 rotations per node, no failed dials, probe p95 30 ms, coverage 100 % |
 
-The first 100-node runs found a connection-management problem in the node, now fixed: see decision 27 in
-[DECISIONS.md](../../DECISIONS.md).
+The first 100-node runs found a connection-management problem in the node, now fixed.

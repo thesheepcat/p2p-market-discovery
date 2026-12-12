@@ -5,3 +5,4 @@ testing/fuzz/corpus
 testing/fuzz/artifacts
 testing/testbed/runs
 .git
+testing/tor-network/runs

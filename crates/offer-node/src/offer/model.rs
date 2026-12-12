@@ -10,7 +10,7 @@ pub use crate::proto::{Cancel, Envelope, Feature, KeyType, MakerBook, PriceLevel
 pub const TOPIC_PREFIX: &str = "offers/v1/";
 
 /// Envelope size limit. Larger than the spec's 2048 bytes because one message carries a whole
-/// maker ladder (several sides and levels) instead of a single offer; see DECISIONS.md.
+/// maker ladder (several sides and levels) instead of a single offer.
 pub const MAX_ENVELOPE_BYTES: usize = 4096;
 
 /// Maximum number of `contact` multiaddrs in a book.

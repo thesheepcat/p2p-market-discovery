@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""Monitor of the Tor network test.
+
+Every --interval seconds it checks the three things the test is about:
+
+- makers: each maker container keeps publishing (its last `published` line is recent) and its
+  book is live on the network;
+- nodes: every node holds every live maker's book, fresh (created within --fresh-secs) and at the
+  maker's latest sequence, read over each node's gRPC API (Status and Offers);
+- takers: every taker received an update from every live maker within --fresh-secs, read from
+  the taker logs (one timestamped line per book received).
+
+It prints one summary line per round, the details of anything behind, and writes the last round
+to <logs>/status.json.
+"""
+import argparse
+import glob
+import json
+import os
+import re
+import statistics
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+
+import grpc
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "gen"))
+import api_pb2  # noqa: E402
+import api_pb2_grpc  # noqa: E402
+
+LINE = re.compile(r"^(\S+) (.*)$")
+TAKER_UPDATE = re.compile(r"^maker ([0-9a-f]{12})… at ")
+
+
+def now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def parse_ts(ts: str) -> int:
+    return int(datetime.strptime(ts, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=timezone.utc).timestamp() * 1000)
+
+
+# ---- nodes --------------------------------------------------------------------------------------
+
+def query_node(data_dir: str, market: str):
+    """(connected peers, {maker hex: (sequence, created_at_ms, received_at_ms)}), or None if down."""
+    try:
+        cookie = open(os.path.join(data_dir, ".cookie")).read().strip()
+        with grpc.insecure_channel(f"unix:{data_dir}/node.sock", options=[("grpc.default_authority", "localhost")]) as ch:
+            stub = api_pb2_grpc.OfferNodeStub(ch)
+            auth = [("authorization", cookie)]
+            status = stub.Status(api_pb2.Empty(), metadata=auth, timeout=10)
+            offers = stub.Offers(api_pb2.OffersRequest(market=market), metadata=auth, timeout=10)
+        books = {b.maker_pubkey_hex: (b.book.sequence, b.book.created_at_ms, b.received_at_ms) for b in offers.books}
+        return status.connected_peers, books
+    except (OSError, grpc.RpcError):
+        return None
+
+
+# ---- client logs --------------------------------------------------------------------------------
+
+class LogTail:
+    """Reads the lines appended to a log file since the last call."""
+
+    def __init__(self, path: str):
+        self.path, self.offset = path, 0
+
+    def new_lines(self):
+        try:
+            with open(self.path, encoding="utf-8", errors="replace") as f:
+                f.seek(self.offset)
+                data = f.read()
+                self.offset = f.tell()
+        except OSError:
+            return []
+        out = []
+        for raw in data.splitlines():
+            m = LINE.match(raw)
+            if m and not raw.startswith("==="):
+                try:
+                    out.append((parse_ts(m.group(1)), m.group(2)))
+                except ValueError:
+                    pass
+        return out
+
+
+class Makers:
+    def __init__(self):
+        self.tails, self.last_ok, self.ok, self.failed = {}, {}, {}, {}
+
+    def update(self, logs_dir: str):
+        for path in sorted(glob.glob(os.path.join(logs_dir, "maker-*.log"))):
+            name = os.path.basename(path)[:-4]
+            tail = self.tails.setdefault(name, LogTail(path))
+            for ts, text in tail.new_lines():
+                if text == "published":
+                    self.last_ok[name] = ts
+                    self.ok[name] = self.ok.get(name, 0) + 1
+                elif text.startswith("publish failed"):
+                    self.failed[name] = self.failed.get(name, 0) + 1
+
+
+class Takers:
+    def __init__(self):
+        self.tails, self.last = {}, {}  # last[taker][maker prefix] = ms of the last update received
+        self.received = {}
+
+    def update(self, logs_dir: str):
+        for path in sorted(glob.glob(os.path.join(logs_dir, "taker-*.log"))):
+            name = os.path.basename(path)[:-4]
+            tail = self.tails.setdefault(name, LogTail(path))
+            seen = self.last.setdefault(name, {})
+            for ts, text in tail.new_lines():
+                m = TAKER_UPDATE.match(text)
+                if m:
+                    seen[m.group(1)] = ts
+                    self.received[name] = self.received.get(name, 0) + 1
+
+
+# ---- one round ----------------------------------------------------------------------------------
+
+def pct(values, q):
+    if not values:
+        return 0
+    values = sorted(values)
+    return values[min(len(values) - 1, int(q * len(values)))]
+
+
+def round_report(args, pool, makers: Makers, takers: Takers):
+    t = now_ms()
+    fresh_ms = args.fresh_secs * 1000
+    node_dirs = sorted(glob.glob(os.path.join(args.runs, "node-*")), key=lambda p: int(p.rsplit("-", 1)[1]))
+    results = dict(zip(node_dirs, pool.map(lambda d: query_node(d, args.market), node_dirs)))
+    up = {os.path.basename(d): r for d, r in results.items() if r is not None}
+
+    # The network's view of each maker: its latest sequence and when that version was created.
+    latest, holders = {}, {}
+    for _, books in up.values():
+        for maker, (seq, created, _) in books.items():
+            holders[maker] = holders.get(maker, 0) + 1
+            if maker not in latest or seq > latest[maker][0]:
+                latest[maker] = (seq, created)
+    fresh = {m for m, (_, created) in latest.items() if t - created <= fresh_ms}
+    # A book only its maker's node holds was never propagated: a maker publishes as soon as its
+    # node is up, before the node has peers, and its next refresh (60 s later) propagates it.
+    local_only = {m for m in fresh if holders[m] < 2}
+    live = fresh - local_only
+
+    stale_nodes, behind_nodes, delays = [], [], []
+    for name, (_, books) in up.items():
+        if any(m not in books or t - books[m][1] > fresh_ms for m in live):
+            stale_nodes.append(name)
+        if any(m not in books or books[m][0] < latest[m][0] for m in live):
+            behind_nodes.append(name)
+        for m in live:
+            if m in books and books[m][0] == latest[m][0]:
+                delays.append(books[m][2] - books[m][1])
+
+    makers.update(args.logs)
+    takers.update(args.logs)
+    makers_publishing = [n for n, ts in makers.last_ok.items() if t - ts <= fresh_ms]
+    makers_silent = sorted(set(makers.tails) - set(makers_publishing))
+
+    live_prefixes = {m[:12] for m in live}
+    takers_missing = {}
+    for name in sorted(takers.tails):
+        seen = takers.last.get(name, {})
+        missing = sorted(p for p in live_prefixes if t - seen.get(p, 0) > fresh_ms)
+        if missing:
+            takers_missing[name] = missing
+
+    peers = [p for p, _ in up.values()]
+    ok = (
+        len(up) == len(node_dirs)
+        and len(live) >= args.makers
+        and not makers_silent
+        and len(makers_publishing) >= args.makers
+        and not stale_nodes
+        and not takers_missing
+        and len(takers.tails) >= args.takers
+    )
+    report = {
+        "time": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "ok": ok,
+        "nodes": {"up": len(up), "total": len(node_dirs), "peers_min": min(peers, default=0),
+                  "peers_avg": round(statistics.mean(peers), 1) if peers else 0,
+                  "fresh": len(up) - len(stale_nodes), "at_latest_sequence": len(up) - len(behind_nodes),
+                  "stale": stale_nodes, "down": sorted(set(map(os.path.basename, node_dirs)) - set(up))},
+        "makers": {"expected": args.makers, "live_books": len(live), "local_only_books": len(local_only),
+                   "publishing": len(makers_publishing),
+                   "silent": makers_silent, "published": sum(makers.ok.values()),
+                   "publish_failed": sum(makers.failed.values())},
+        "propagation_ms": {"p50": pct(delays, 0.5), "p95": pct(delays, 0.95), "max": max(delays, default=0)},
+        "takers": {"expected": args.takers, "running": len(takers.tails),
+                   "up_to_date": len(takers.tails) - len(takers_missing), "missing": takers_missing,
+                   "updates_received": sum(takers.received.values())},
+    }
+    return report
+
+
+def print_report(r):
+    n, m, p, tk = r["nodes"], r["makers"], r["propagation_ms"], r["takers"]
+    pending = f" (+{m['local_only_books']} not yet propagated)" if m["local_only_books"] else ""
+    print(
+        f"{r['time']} {'OK      ' if r['ok'] else 'NOT OK  '}"
+        f"nodes {n['up']}/{n['total']} up (peers min {n['peers_min']} avg {n['peers_avg']}), "
+        f"{n['fresh']} fresh, {n['at_latest_sequence']} at latest seq | "
+        f"makers {m['publishing']}/{m['expected']} publishing, {m['live_books']} live books"
+        f"{pending} | "
+        f"propagation p50 {p['p50'] / 1000:.1f}s p95 {p['p95'] / 1000:.1f}s max {p['max'] / 1000:.1f}s | "
+        f"takers {tk['up_to_date']}/{tk['running']} up to date, {tk['updates_received']} updates",
+        flush=True,
+    )
+    if n["down"]:
+        print(f"    nodes down: {' '.join(n['down'])}", flush=True)
+    if n["stale"]:
+        print(f"    nodes missing a fresh book: {' '.join(n['stale'])}", flush=True)
+    if m["silent"]:
+        print(f"    makers without a recent publish: {' '.join(m['silent'])}", flush=True)
+    for taker, missing in tk["missing"].items():
+        print(f"    {taker} has no recent update from: {' '.join(missing)}", flush=True)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--runs", default="/runs", help="folder holding the node-<n> data directories")
+    p.add_argument("--logs", default="/logs", help="folder holding the maker-*.log and taker-*.log files")
+    p.add_argument("--market", default="KAS-BTC")
+    p.add_argument("--makers", type=int, default=0, help="makers expected")
+    p.add_argument("--takers", type=int, default=0, help="takers expected")
+    p.add_argument("--interval", type=int, default=30)
+    p.add_argument("--fresh-secs", type=int, default=90,
+                   help="a book or an update older than this is late (makers refresh every 60 s)")
+    args = p.parse_args()
+    makers, takers = Makers(), Takers()
+    with ThreadPoolExecutor(max_workers=32) as pool:
+        while True:
+            started = time.monotonic()
+            report = round_report(args, pool, makers, takers)
+            print_report(report)
+            with open(os.path.join(args.logs, "status.json.tmp"), "w") as f:
+                json.dump(report, f, indent=2)
+            os.replace(os.path.join(args.logs, "status.json.tmp"), os.path.join(args.logs, "status.json"))
+            time.sleep(max(1, args.interval - (time.monotonic() - started)))
+
+
+if __name__ == "__main__":
+    main()
