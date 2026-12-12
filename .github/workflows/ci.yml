@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories licenses bans sources
+      - uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  testbed-native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
+      - run: cargo build --release -p p2p-offers -p offer-testbed
+      - name: 10-node smoke run
+        run: |
+          T=./target/release/offer-testbed
+          $T generate --backend native --nodes 10 --late 1 --out testing/testbed/runs/ci
+          $T --dir testing/testbed/runs/ci up
+          $T --dir testing/testbed/runs/ci run propagation --samples 10 --interval-ms 200
+          $T --dir testing/testbed/runs/ci run cancel --books 3
+          $T --dir testing/testbed/runs/ci run adversary --duration-s 10
+      - if: always()
+        run: ./target/release/offer-testbed --dir testing/testbed/runs/ci down || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testbed-results
+          path: |
+            testing/testbed/runs/ci/results
+            testing/testbed/runs/ci/nodes/*/node.log
+
+  testbed-docker-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
+      - run: docker build -t p2p-offers-testbed:latest -f testing/testbed/Dockerfile .
+      - run: cargo build --release -p offer-testbed
+      - name: Compose file is valid
+        run: |
+          ./target/release/offer-testbed generate --nodes 10 --netem tor --out testing/testbed/runs/ci-docker
+          docker compose -f testing/testbed/runs/ci-docker/docker-compose.yml config --quiet
+
+  fuzz-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
+      - run: cargo install cargo-fuzz --locked
+      - run: |
+          cd testing/fuzz
+          cargo fuzz run decode_envelope -- -max_total_time=120
+          cargo fuzz run validate -- -max_total_time=120
+
+  # Manually triggered: SOCKS5 transport against a real Tor daemon.
+  real-tor:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y protobuf-compiler tor
+      - run: echo "Real-Tor network test is part of the local test environment (to be added)."

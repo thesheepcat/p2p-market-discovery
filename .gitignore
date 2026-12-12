@@ -1,0 +1,6 @@
+/target
+testing/testbed/runs/
+
+# Kept private
+/DECISIONS.md
+/P2P offer propagation node technical specification.md

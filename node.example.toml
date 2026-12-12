@@ -1,0 +1,80 @@
+# p2p-offers configuration. Every value shown is the default unless marked "required".
+# Environment variables override file values: P2P_OFFERS__<SECTION>__<KEY>, e.g.
+#   P2P_OFFERS__CONNECTIONS__MIN_PEERS=12
+
+network_mode = "clearnet"            # "tor" | "clearnet"  (required)
+data_dir     = "~/.p2p-offers"       # node key, peers.json, .cookie, node.sock
+bootstrap_node = false               # true: dedicated bootstrap node. Joins no market, hands out
+                                     # peer addresses and hangs up after bootstrap.session_secs.
+                                     # Env: P2P_OFFERS__BOOTSTRAP_NODE=true
+
+# Required when network_mode = "tor". Tor itself runs outside the node; in torrc:
+#   SocksPort 9050
+#   HiddenServiceDir /var/lib/tor/p2pnode/
+#   HiddenServicePort 4001 127.0.0.1:4001
+# [tor]
+# socks_proxy      = "127.0.0.1:9050"
+# onion_address    = "<56 chars>.onion:4001"   # required; from HiddenServiceDir/hostname
+# onion_listen     = "127.0.0.1:4001"          # MUST be loopback; target of HiddenServicePort
+# stream_isolation = true
+
+# Required when network_mode = "clearnet".
+[clearnet]
+listen         = ["0.0.0.0:4002", "[::]:4002"]
+public_address = ""                  # optional, e.g. "/ip4/203.0.113.7/tcp/4002"
+
+[bootstrap]
+peers = []                           # full multiaddrs with /p2p/<peer id>, as many as you like;
+                                     # empty = built-in list
+# session_secs = 10                  # bootstrap node only: connection lifetime (default 10 s clearnet, 30 s tor)
+# max_sessions = 256                 # bootstrap node only: concurrent incoming sessions
+
+[connections]
+min_peers                = 8
+min_outbound             = 4
+max_established          = 50
+max_established_incoming = 30
+max_pending_incoming     = 10
+max_pending_outgoing     = 10
+idle_timeout_secs        = 60
+rotation_interval_secs   = 2700     # replace one outbound peer every ~45 min (0 = off)
+
+[markets]
+subscribe = ["KAS-BTC"]              # topics joined at startup
+
+[offers]
+max_books_per_maker    = 8           # live books per maker key, across markets
+max_book_entries       = 50000       # books kept in memory, across all makers and markets
+full_book_policy       = "newest_first"  # when full, a book from a new maker:
+                                     #   "newest_first": evicts the oldest stored book (by signed created_at),
+                                     #                   if the new one was created after it
+                                     #   "first_come":   is ignored until a slot frees up
+max_future_skew_secs   = 30
+max_ttl_secs           = 180
+rate_limit_burst       = 3           # messages per (maker, market) in a burst ...
+rate_limit_period_secs = 10          # ... then one every this many seconds
+max_sides              = 8
+max_levels_per_side    = 32
+
+# Optional features, not built in this version: enabling them refuses to start.
+[snapshot]
+enabled = false
+
+[anti_spam]
+kind = "none"
+
+[api]                                # daemon mode
+socket = "node.sock"                 # relative to data_dir
+
+[jsonrpc]                            # daemon mode: JSON-RPC 2.0 over WebSocket and HTTP
+enabled         = false
+listen          = "127.0.0.1:9470"   # MUST be loopback
+allowed_origins = []                 # browser origins allowed to connect, e.g. ["http://localhost:5173"]
+
+[metrics]
+enabled = false
+listen  = "127.0.0.1:9464"           # MUST be loopback
+
+[log]
+level  = "info"
+format = "text"                      # "text" | "json"

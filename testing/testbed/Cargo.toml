@@ -1,0 +1,25 @@
+[package]
+name = "offer-testbed"
+description = "Local test network for p2p-offers: Docker Compose or native processes, scenarios and metrics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+offer-node = { path = "../../crates/offer-node" }
+p2p-offers = { path = "../.." }
+tokio = { workspace = true, features = ["process"] }
+futures.workspace = true
+libp2p.workspace = true
+tonic.workspace = true
+prost.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+rand.workspace = true
+hex.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

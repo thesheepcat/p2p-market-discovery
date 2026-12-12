@@ -1,0 +1,21 @@
+# syntax=docker/dockerfile:1
+# Testbed image: p2p-offers plus offer-testbed (adversary and metrics exporter), with iproute2
+# for latency emulation. Build from the repository root: `offer-testbed build`, or
+#   docker build -t p2p-offers-testbed:latest -f testing/testbed/Dockerfile .
+
+FROM rust:1-bookworm AS build
+RUN apt-get update && apt-get install -y --no-install-recommends protobuf-compiler && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY . .
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target \
+    cargo build --release --locked -p p2p-offers -p offer-testbed \
+    && mkdir -p /out && cp target/release/p2p-offers target/release/offer-testbed /out/
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends iproute2 ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY --from=build /out/ /usr/local/bin/
+COPY testing/testbed/entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod 0755 /usr/local/bin/entrypoint.sh
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+CMD ["p2p-offers", "--config", "/data/node.toml"]

@@ -1,0 +1,7 @@
+target
+testing/fuzz/target
+testing/fuzz/target-cov
+testing/fuzz/corpus
+testing/fuzz/artifacts
+testing/testbed/runs
+.git
