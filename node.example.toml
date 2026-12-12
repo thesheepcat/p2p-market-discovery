@@ -65,6 +65,8 @@ kind = "none"
 
 [api]                                # daemon mode
 socket = "node.sock"                 # relative to data_dir
+require_cookie = true                # false: both APIs accept requests without the cookie.
+                                     # Local development and testing only.
 
 [jsonrpc]                            # daemon mode: JSON-RPC 2.0 over WebSocket and HTTP
 enabled         = false

@@ -50,8 +50,15 @@ async fn main() -> anyhow::Result<()> {
     let socket = config.api_socket_path();
     let jsonrpc_listen = config.resolve().context("checking configuration")?.jsonrpc_listen;
     let allowed_origins = config.jsonrpc.allowed_origins.clone();
+    let require_cookie = config.api.require_cookie;
     let (node, handle) = Node::start(config).await.context("starting node")?;
     let cookie = p2p_offers::write_cookie(&data_dir).context("writing cookie")?;
+    let cookie = if require_cookie {
+        Some(cookie)
+    } else {
+        tracing::warn!("api.require_cookie = false: the gRPC and JSON-RPC APIs accept requests without the cookie");
+        None
+    };
 
     let jsonrpc = match jsonrpc_listen {
         Some(addr) => Some(

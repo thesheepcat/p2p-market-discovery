@@ -182,6 +182,11 @@ pub struct ApiConfig {
     /// Unix socket of the daemon API, relative to `data_dir` unless absolute.
     #[serde(default = "d_api_socket")]
     pub socket: PathBuf,
+    /// Require the cookie on both APIs (gRPC and JSON-RPC). `false` is for local development and
+    /// testing only: any local process (and, for JSON-RPC, any allowed browser origin) can then
+    /// use the daemon, publishing included.
+    #[serde(default = "d_true")]
+    pub require_cookie: bool,
 }
 
 /// Daemon only: JSON-RPC 2.0 API (WebSocket and HTTP), a second way in next to the gRPC Unix
@@ -291,6 +296,9 @@ fn d_max_levels() -> usize {
 }
 fn d_anti_spam_kind() -> String {
     "none".into()
+}
+fn d_true() -> bool {
+    true
 }
 fn d_api_socket() -> PathBuf {
     PathBuf::from("node.sock")

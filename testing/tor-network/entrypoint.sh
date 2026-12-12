@@ -13,6 +13,11 @@
 #   TOR_BOOTSTRAP_TIMEOUT  seconds before a stalled tor is restarted (default 180)
 #   MARKET          market to join (default KAS-BTC)
 #   MIN_PEERS, MIN_OUTBOUND, MAX_ESTABLISHED_INCOMING   connection limits (node defaults if unset)
+#   JSONRPC_ALLOWED_ORIGINS  space-separated browser origins: enables the JSON-RPC API on the
+#                   container's loopback (127.0.0.1:9470, as the node requires) and forwards
+#                   container port 9471 to it, for a browser on the host (see generate.py
+#                   --jsonrpc-node)
+#   NO_COOKIE=1     api.require_cookie = false: the APIs accept requests without the cookie
 #   LOG_LEVEL       default info
 #   PUID, PGID      host user the node runs as
 set -euo pipefail
@@ -133,6 +138,18 @@ done
     echo
     echo "[log]"
     echo "level = \"${LOG_LEVEL:-info}\""
+    if [ "${NO_COOKIE:-0}" = "1" ]; then
+        echo
+        echo "[api]"
+        echo "require_cookie = false"
+    fi
+    if [ -n "${JSONRPC_ALLOWED_ORIGINS:-}" ]; then
+        echo
+        echo "[jsonrpc]"
+        echo "enabled = true"
+        echo "listen = \"127.0.0.1:9470\""
+        printf 'allowed_origins = [%s]\n' "$(printf '"%s", ' $JSONRPC_ALLOWED_ORIGINS | sed 's/, $//')"
+    fi
 } > /data/node.toml
 : > /data/node.log
 chown "$OWNER" /data /data/node.toml /data/node.log
@@ -150,6 +167,13 @@ until PEER_ID=$(grep -m1 "node started" /data/node.log | grep -o '12D3KooW[1-9A-
     kill -0 $NODE_PID 2>/dev/null || { log "node exited"; exit 1; }
     sleep 1
 done
+
+if [ -n "${JSONRPC_ALLOWED_ORIGINS:-}" ]; then
+    # The node accepts JSON-RPC only on loopback; forward the container's port 9471 to it, so a
+    # port published on the host reaches it.
+    socat TCP-LISTEN:9471,fork,reuseaddr TCP:127.0.0.1:9470 &
+    log "JSON-RPC on container port 9471, allowed origins: $JSONRPC_ALLOWED_ORIGINS"
+fi
 
 # The node's onion address, for a maker on this node to advertise as its swap endpoint.
 echo "$ONION" > /data/onion && chown "$OWNER" /data/onion

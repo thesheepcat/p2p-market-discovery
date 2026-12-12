@@ -38,6 +38,8 @@ Both carry signed offers in the same protobuf format ([`offer.proto`](../crates/
 
 **Cookie.** At every start the daemon writes a random cookie to `<data_dir>/.cookie` (readable only by its owner). Every request must carry it; read the file when connecting, since it changes when the daemon restarts. The default `data_dir` is `~/.p2p-offers`.
 
+For local development and testing only, `[api] require_cookie = false` in `node.toml` turns the check off on both APIs: requests without the cookie are accepted, and a cookie that is sent is ignored. Any local process can then use the daemon, publishing included, and the daemon logs a warning at startup. The JSON-RPC origin check stays on. Clients should still send the cookie, since a production daemon requires it; the examples below always do.
+
 **gRPC.** Connect to `unix:<data_dir>/node.sock` and send the cookie in the `authorization` metadata of every call.
 
 > **grpc-python:** pass the channel option `("grpc.default_authority", "localhost")`. Without it grpc-python sends the socket path as the HTTP/2 authority, and every call fails with `INTERNAL: Stream removed`. Node's `@grpc/grpc-js` needs nothing.
@@ -220,7 +222,7 @@ The maker's public key is not in the payload; it is `maker_pubkey_hex`. On `book
 
 | Situation | gRPC | JSON-RPC |
 | --- | --- | --- |
-| Missing or wrong cookie | `UNAUTHENTICATED` | HTTP 401, no connection |
+| Missing or wrong cookie (unless `require_cookie = false`) | `UNAUTHENTICATED` | HTTP 401, no connection |
 | Browser origin not in `allowed_origins` | – | HTTP 403, no connection |
 | Invalid input (bad market, malformed or refused message) | `INVALID_ARGUMENT` | `-32602` |
 | Unknown method | `UNIMPLEMENTED` | `-32601` |

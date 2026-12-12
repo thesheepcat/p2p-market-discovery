@@ -56,7 +56,7 @@ async fn jsonrpc_api_roundtrip() {
 
     let cookie = p2p_offers::write_cookie(dir_a.path()).unwrap();
     let server =
-        JsonRpcServer::start(handle_a.clone(), "127.0.0.1:0".parse().unwrap(), cookie.clone(), vec![ALLOWED_ORIGIN.into()])
+        JsonRpcServer::start(handle_a.clone(), "127.0.0.1:0".parse().unwrap(), Some(cookie.clone()), vec![ALLOWED_ORIGIN.into()])
             .await
             .unwrap();
     let addr = server.local_addr();

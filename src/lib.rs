@@ -59,16 +59,18 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// Server-side check of the cookie.
+/// Server-side check of the cookie; `None` lets every request through (`api.require_cookie =
+/// false`).
 #[derive(Clone)]
 pub struct CookieCheck {
-    cookie: String,
+    cookie: Option<String>,
 }
 
 impl Interceptor for CookieCheck {
     fn call(&mut self, req: Request<()>) -> Result<Request<()>, Status> {
+        let Some(cookie) = &self.cookie else { return Ok(req) };
         match req.metadata().get(AUTH_HEADER) {
-            Some(v) if constant_time_eq(v.as_bytes(), self.cookie.as_bytes()) => Ok(req),
+            Some(v) if constant_time_eq(v.as_bytes(), cookie.as_bytes()) => Ok(req),
             _ => Err(Status::unauthenticated("missing or wrong cookie")),
         }
     }
@@ -105,7 +107,13 @@ pub async fn connect(socket: &Path, cookie: &str) -> Result<Client, Box<dyn std:
 
 /// Serves the API on `socket` until `shutdown` resolves. The socket is created with `0600`
 /// permissions and removed on exit.
-pub async fn serve(handle: NodeHandle, socket: &Path, cookie: String, shutdown: impl Future<Output = ()>) -> io::Result<()> {
+/// `cookie: None` serves without authentication (`api.require_cookie = false`).
+pub async fn serve(
+    handle: NodeHandle,
+    socket: &Path,
+    cookie: Option<String>,
+    shutdown: impl Future<Output = ()>,
+) -> io::Result<()> {
     remove_stale_socket(socket)?;
     let listener = UnixListener::bind(socket)?;
     #[cfg(unix)]

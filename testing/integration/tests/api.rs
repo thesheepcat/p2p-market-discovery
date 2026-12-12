@@ -30,7 +30,7 @@ async fn daemon_api_roundtrip() {
         let socket = socket.clone();
         let cookie = cookie.clone();
         async move {
-            p2p_offers::serve(handle_a, &socket, cookie, async {
+            p2p_offers::serve(handle_a, &socket, Some(cookie), async {
                 let _ = stop_rx.await;
             })
             .await

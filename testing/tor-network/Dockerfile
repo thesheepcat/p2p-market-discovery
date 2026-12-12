@@ -13,7 +13,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && mkdir -p /out && cp target/release/p2p-offers /out/
 
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends tor netcat-openbsd ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends tor socat ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/p2p-offers /usr/local/bin/
 COPY testing/tor-network/entrypoint.sh /usr/local/bin/entrypoint.sh

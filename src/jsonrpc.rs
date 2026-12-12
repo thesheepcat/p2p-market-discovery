@@ -239,7 +239,8 @@ pub fn rpc_module(handle: NodeHandle) -> RpcModule<NodeHandle> {
 /// HTTP layer in front of every request (the WebSocket upgrade included): cookie and origin checks.
 #[derive(Clone)]
 struct AuthLayer {
-    cookie: Arc<str>,
+    /// `None`: no cookie required (`api.require_cookie = false`).
+    cookie: Option<Arc<str>>,
     allowed_origins: Arc<[String]>,
 }
 
@@ -267,7 +268,8 @@ impl<S> Auth<S> {
                 return Some(plain(http::StatusCode::FORBIDDEN, "origin not allowed"));
             }
         }
-        let cookie = self.layer.cookie.as_bytes();
+        let Some(cookie) = &self.layer.cookie else { return None };
+        let cookie = cookie.as_bytes();
         let in_header = req.headers().get(AUTH_HEADER).is_some_and(|v| constant_time_eq(v.as_bytes(), cookie));
         let in_query = req.uri().query().is_some_and(|q| {
             q.split('&').filter_map(|kv| kv.strip_prefix("token=")).any(|t| constant_time_eq(t.as_bytes(), cookie))
@@ -311,13 +313,18 @@ pub struct JsonRpcServer {
 
 impl JsonRpcServer {
     /// Binds `addr` (loopback only; the config refuses anything else) and starts serving.
-    pub async fn start(node: NodeHandle, addr: SocketAddr, cookie: String, allowed_origins: Vec<String>) -> io::Result<Self> {
+    pub async fn start(
+        node: NodeHandle,
+        addr: SocketAddr,
+        cookie: Option<String>,
+        allowed_origins: Vec<String>,
+    ) -> io::Result<Self> {
         let config = ServerConfig::builder()
             .max_request_body_size(MAX_REQUEST_BYTES)
             .max_response_body_size(MAX_RESPONSE_BYTES)
             .max_connections(MAX_CONNECTIONS)
             .build();
-        let auth = AuthLayer { cookie: cookie.into(), allowed_origins: allowed_origins.into() };
+        let auth = AuthLayer { cookie: cookie.map(Into::into), allowed_origins: allowed_origins.into() };
         let server = Server::builder()
             .set_config(config)
             .set_http_middleware(tower::ServiceBuilder::new().layer(auth))

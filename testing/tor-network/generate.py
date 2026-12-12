@@ -66,9 +66,21 @@ def main():
     p.add_argument("--market", default="KAS-BTC")
     p.add_argument("--batch-size", type=int, default=10, help="nodes started together (0: all at once)")
     p.add_argument("--batch-interval", type=int, default=60, help="seconds between two batches")
+    p.add_argument("--jsonrpc-node", type=int, help="node whose JSON-RPC API a browser on the host can reach")
+    p.add_argument("--jsonrpc-port", type=int, default=9470, help="host port (on 127.0.0.1) for --jsonrpc-node")
+    p.add_argument("--allowed-origin", action="append", default=[],
+                   help="browser origin allowed to connect to --jsonrpc-node, e.g. http://localhost:5173 (repeatable)")
+    p.add_argument("--no-cookie", action="store_true",
+                   help="--jsonrpc-node accepts gRPC and JSON-RPC requests without the cookie (testing only)")
     p.add_argument("--output", default=os.path.join(HERE, "docker-compose.yml"))
     args = p.parse_args()
 
+    if args.jsonrpc_node is not None and not (1 <= args.jsonrpc_node <= args.nodes):
+        p.error("--jsonrpc-node must name one of the nodes")
+    if args.no_cookie and args.jsonrpc_node is None:
+        p.error("--no-cookie applies to --jsonrpc-node")
+    if args.jsonrpc_node is not None and not args.allowed_origin:
+        p.error("--jsonrpc-node needs at least one --allowed-origin")
     seeds = min(args.seeds, args.nodes)
     others = list(range(seeds + 1, args.nodes + 1)) or list(range(1, args.nodes + 1))
     if args.makers + args.takers > len(others):
@@ -89,12 +101,19 @@ def main():
         else:
             # Two seeds per node, round robin, so no seed takes every newcomer at once.
             env["BOOTSTRAP_FROM"] = f"node-{(n - 1) % seeds + 1} node-{n % seeds + 1}"
+        if n == args.jsonrpc_node:
+            env["JSONRPC_ALLOWED_ORIGINS"] = " ".join(args.allowed_origin)
+            if args.no_cookie:
+                env["NO_COOKIE"] = "1"
         env_yaml = ", ".join(f'{k}: "{v}"' for k, v in env.items())
         out.append(f"  node-{n}:\n    <<: *node\n")
         if n == 1:
             out.append("    build:\n      context: ../..\n      dockerfile: testing/tor-network/Dockerfile\n")
         out.append(f"    environment: {{ <<: *node-env, {env_yaml} }}\n"
                    f'    volumes: ["./runs/node-{n}:/data", "seeds:/shared"]\n')
+        if n == args.jsonrpc_node:
+            # Host loopback only: reachable from this machine's browser, not from the network.
+            out.append(f'    ports: ["127.0.0.1:{args.jsonrpc_port}:9471"]\n')
     for kind, nodes in (("maker", maker_nodes), ("taker", taker_nodes)):
         for i, n in enumerate(nodes, 1):
             out.append(f"  {kind}-{i}:\n    <<: *client\n    command: [\"{kind}\"]\n"
@@ -113,7 +132,9 @@ def main():
     print(f"wrote {os.path.relpath(args.output)}: {args.nodes} nodes ({seeds} seeds) in {batches} batches "
           f"{args.batch_interval}s apart, "
           f"{args.makers} makers on nodes {' '.join(map(str, maker_nodes))}, "
-          f"{args.takers} takers on nodes {' '.join(map(str, taker_nodes))}")
+          f"{args.takers} takers on nodes {' '.join(map(str, taker_nodes))}"
+          + (f", JSON-RPC of node {args.jsonrpc_node} on ws://127.0.0.1:{args.jsonrpc_port}"
+             if args.jsonrpc_node is not None else ""))
 
 
 if __name__ == "__main__":
