@@ -27,7 +27,30 @@ docker compose down -v
 
 `docker compose up -d` without service names starts everything at once; makers and takers then wait for their node and start as soon as it is up.
 
-`generate.py` options: `--nodes` (100), `--seeds` (8), `--makers` (15), `--takers` (10), `--market` (KAS-BTC), `--batch-size` (10, 0 for all at once), `--batch-interval` (60 s).
+`generate.py` options: `--nodes` (100), `--seeds` (8), `--makers` (15), `--takers` (10), `--market` (KAS-BTC), `--batch-size` (10, 0 for all at once), `--batch-interval` (60 s), and `--jsonrpc-node`, `--jsonrpc-port` (9470), `--allowed-origin`, `--no-cookie` (next section).
+
+## Connecting a local app to a node
+
+A browser or Electron app on this machine can follow the book through one node's JSON-RPC API, for example a taker's node, as a real satkas taker would. `generate.py` prints which nodes run takers:
+
+```sh
+python3 generate.py --nodes 70 --makers 15 --takers 10 \
+    --jsonrpc-node 12 --allowed-origin app://taker --no-cookie
+# wrote docker-compose.yml: ... 10 takers on nodes 12 19 24 ..., JSON-RPC of node 12 on ws://127.0.0.1:9470
+```
+
+- `--jsonrpc-node <n>` enables JSON-RPC on node `n` and publishes it on `ws://127.0.0.1:<--jsonrpc-port>`, on this machine's loopback only. The node itself listens on its container's loopback, as the daemon requires; `socat` in the container forwards to it.
+- `--allowed-origin <origin>` (required, repeatable) is the exact origin of the page that connects, scheme, host and port with no trailing slash: `window.location.origin` in the page, for example `http://localhost:5173` or `app://taker`. Other browser origins get HTTP 403. `file://` pages cannot be allowed: load the page from a dev server or a custom protocol instead.
+- `--no-cookie` sets `[api] require_cookie = false` on that node: no cookie and no `?token=` needed, on gRPC and JSON-RPC alike. For local testing only. Without it, read the cookie from `runs/node-<n>/.cookie` (it changes when the node restarts) and connect to `ws://127.0.0.1:9470/?token=<cookie>`.
+
+The node answers as soon as it is up, before every batch has started; it sees offers once the makers run. To check it from the host:
+
+```sh
+curl -s -H "Origin: app://taker" -H "Content-Type: application/json" \
+    -d '{"jsonrpc":"2.0","id":1,"method":"status","params":{}}' http://127.0.0.1:9470
+```
+
+The app then subscribes with `subscribeEvents` `{"market":"KAS-BTC"}` and reads the book with `offers` `{"market":"KAS-BTC"}`; see [SATKAS_INTEGRATION.md](../../satkas-integration/SATKAS_INTEGRATION.md).
 
 ## Reading the monitor
 
