@@ -1,5 +1,5 @@
 //! Talking to the nodes through their API sockets: cached clients, status, metrics, and an event
-//! tracker that timestamps when each node adds or removes a watched maker's book.
+//! tracker that timestamps when each node lists or drops a watched maker.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -105,17 +105,17 @@ impl Cluster {
         futures::future::join_all(indices.iter().map(|&i| async move { self.metrics(i).await.ok() })).await
     }
 
-    /// Books of the testbed market held by a node, from its status.
-    pub fn market_books(&self, s: &pb::NodeStatus) -> u64 {
-        s.book_per_market.iter().find(|m| m.market == self.tb.market).map(|m| m.books).unwrap_or(0)
+    /// Online makers listed by a node, from its status.
+    pub fn online_makers(&self, s: &pb::NodeStatus) -> u64 {
+        s.online_makers
     }
 
     pub fn mesh_peers(&self, s: &pb::NodeStatus) -> u32 {
-        s.mesh.iter().find(|m| m.market == self.tb.market).map(|m| m.mesh_peers).unwrap_or(0)
+        s.mesh.map(|m| m.mesh_peers).unwrap_or(0)
     }
 
     /// Whether a node is connected well enough for measurements: at least
-    /// `min(min_peers, running - 1)` peers and a non-empty mesh for the market.
+    /// `min(min_peers, running - 1)` peers and a non-empty mesh on the makers topic.
     pub fn is_ready(&self, s: &pb::NodeStatus, running: usize) -> bool {
         let want = self.tb.min_peers.min(running.saturating_sub(1)) as u32;
         s.connected_peers >= want && self.mesh_peers(s) >= 1
@@ -227,10 +227,12 @@ fn parse_labels(s: &str) -> Vec<(String, String)> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Arrival {
-    /// The node holds the book with this sequence (added or updated).
-    Book(u64),
+    /// The node lists the maker with this announcement sequence (online or updated).
+    Online(u64),
+    /// The maker left the node's list without announcing it (expired or evicted).
     Expired,
-    Cancelled,
+    /// The maker left the node's list because it announced MakerOffline.
+    Offline,
 }
 
 #[derive(Default)]
@@ -240,7 +242,7 @@ struct TrackerState {
     arrivals: HashMap<(String, Arrival), HashMap<usize, Instant>>,
 }
 
-/// Follows the Events stream of every node and records when watched makers' books arrive.
+/// Follows the Events stream of every node and records when watched makers' announcements arrive.
 pub struct Tracker {
     state: Arc<Mutex<TrackerState>>,
     stop: Arc<AtomicBool>,
@@ -265,11 +267,10 @@ impl Tracker {
                 let (cluster, state, stop, lagged, reconnects, streaming) =
                     (cluster.clone(), state.clone(), stop.clone(), lagged.clone(), reconnects.clone(), streaming.clone());
                 tokio::spawn(async move {
-                    let market = cluster.tb.market.clone();
                     while !stop.load(Ordering::Relaxed) {
                         let stream = async {
                             let mut c = cluster.client(i).await?;
-                            let s = c.events(pb::EventsRequest { market: market.clone() }).await?.into_inner();
+                            let s = c.events(pb::EventsRequest { filter: None }).await?.into_inner();
                             anyhow::Ok(s)
                         };
                         let mut stream = match stream.await {
@@ -285,13 +286,13 @@ impl Tracker {
                             let now = Instant::now();
                             let Ok(ev) = item else { break };
                             let (maker, arrival) = match ev.kind {
-                                Some(pb::node_event::Kind::BookAdded(b)) | Some(pb::node_event::Kind::BookUpdated(b)) => {
-                                    let seq = b.book.as_ref().map(|b| b.sequence).unwrap_or(0);
-                                    (b.maker_pubkey_hex, Arrival::Book(seq))
+                                Some(pb::node_event::Kind::MakerOnline(m)) | Some(pb::node_event::Kind::MakerUpdated(m)) => {
+                                    let seq = m.announcement.as_ref().map(|a| a.sequence).unwrap_or(0);
+                                    (m.maker_pubkey_hex, Arrival::Online(seq))
                                 }
-                                Some(pb::node_event::Kind::BookRemoved(r)) => {
-                                    let a = if r.reason == pb::book_removed::Reason::Cancelled as i32 {
-                                        Arrival::Cancelled
+                                Some(pb::node_event::Kind::MakerOffline(r)) => {
+                                    let a = if r.reason == pb::maker_went_offline::Reason::Announced as i32 {
+                                        Arrival::Offline
                                     } else {
                                         Arrival::Expired
                                     };

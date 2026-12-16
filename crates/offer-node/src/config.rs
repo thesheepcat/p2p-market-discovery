@@ -12,9 +12,8 @@ use libp2p::Multiaddr;
 use serde::{Deserialize, Serialize};
 
 use crate::error::ConfigError;
+pub use crate::maker::store::FullStorePolicy;
 use crate::mode::{NetworkMode, address_allowed, parse_onion_host_port, peer_id_of};
-pub use crate::offer::book::FullBookPolicy;
-use crate::offer::model::validate_market;
 
 /// Prefix of environment variables that override file values, e.g.
 /// `P2P_OFFERS__CONNECTIONS__MIN_PEERS=12`.
@@ -24,7 +23,7 @@ pub const ENV_PREFIX: &str = "P2P_OFFERS__";
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub network_mode: NetworkMode,
-    /// Run as a dedicated bootstrap node: join no market, hand joining nodes peer addresses over
+    /// Run as a dedicated bootstrap node: join no topic, hand joining nodes peer addresses over
     /// Kademlia and hang up after `bootstrap.session_secs`, so the node always has room for
     /// newcomers. See `[bootstrap]`.
     #[serde(default)]
@@ -40,9 +39,7 @@ pub struct Config {
     #[serde(default)]
     pub connections: ConnectionsConfig,
     #[serde(default)]
-    pub markets: MarketsConfig,
-    #[serde(default)]
-    pub offers: OffersConfig,
+    pub makers: MakersConfig,
     #[serde(default)]
     pub snapshot: SnapshotConfig,
     #[serde(default)]
@@ -121,39 +118,30 @@ pub struct ConnectionsConfig {
     pub rotation_interval_secs: u64,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MarketsConfig {
-    /// Markets (GossipSub topics) joined at startup.
-    #[serde(default)]
-    pub subscribe: Vec<String>,
-}
-
+/// Limits of the maker announcements (`MakerOnline` / `MakerOffline`) a node accepts and keeps.
+/// How often a maker re-announces is the maker's choice; these only bound it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct OffersConfig {
-    /// Live books per maker key, across all markets.
-    #[serde(default = "d_max_books_per_maker")]
-    pub max_books_per_maker: usize,
-    #[serde(default = "d_max_book_entries")]
-    pub max_book_entries: usize,
-    /// What a full book does with a book from a maker it does not hold yet.
+pub struct MakersConfig {
+    /// Online makers kept in the local list.
+    #[serde(default = "d_max_makers")]
+    pub max_makers: usize,
+    /// What a full list does with an announcement from a maker it does not hold yet.
     #[serde(default)]
-    pub full_book_policy: FullBookPolicy,
+    pub full_store_policy: FullStorePolicy,
+    /// How far in the future `created_at_ms` may be (clock skew).
     #[serde(default = "d_max_future_skew")]
     pub max_future_skew_secs: u64,
+    /// Longest lifetime of an announcement (`expires_at_ms - created_at_ms`); also how old a
+    /// message may be on arrival.
     #[serde(default = "d_max_ttl")]
     pub max_ttl_secs: u64,
-    /// Messages per (maker, market) allowed in a burst.
+    /// Messages per maker allowed in a burst.
     #[serde(default = "d_rate_burst")]
     pub rate_limit_burst: u32,
     /// One token is refilled every this many seconds.
     #[serde(default = "d_rate_period")]
     pub rate_limit_period_secs: u64,
-    #[serde(default = "d_max_sides")]
-    pub max_sides: usize,
-    #[serde(default = "d_max_levels")]
-    pub max_levels_per_side: usize,
 }
 
 /// Optional snapshot protocol (milestone M6). Not built in this version.
@@ -270,10 +258,7 @@ fn d_max_sessions() -> u32 {
 fn d_rotation_interval() -> u64 {
     2700
 }
-fn d_max_books_per_maker() -> usize {
-    8
-}
-fn d_max_book_entries() -> usize {
+fn d_max_makers() -> usize {
     50_000
 }
 fn d_max_future_skew() -> u64 {
@@ -287,12 +272,6 @@ fn d_rate_burst() -> u32 {
 }
 fn d_rate_period() -> u64 {
     10
-}
-fn d_max_sides() -> usize {
-    8
-}
-fn d_max_levels() -> usize {
-    32
 }
 fn d_anti_spam_kind() -> String {
     "none".into()
@@ -328,7 +307,7 @@ macro_rules! default_from_serde {
 default_from_serde!(
     BootstrapConfig,
     ConnectionsConfig,
-    OffersConfig,
+    MakersConfig,
     AntiSpamConfig,
     ApiConfig,
     JsonRpcConfig,
@@ -342,7 +321,7 @@ pub struct Resolved {
     pub mode: NetworkMode,
     pub data_dir: PathBuf,
     pub listen: Vec<Multiaddr>,
-    /// Addresses advertised to peers (Identify, Kademlia, offer `contact`).
+    /// Addresses advertised to peers (Identify, Kademlia, announcement `contact`).
     pub external: Vec<Multiaddr>,
     pub socks_proxy: Option<SocketAddr>,
     pub stream_isolation: bool,
@@ -476,9 +455,6 @@ impl Config {
             return Err(invalid("connections.max_established_incoming", "must be lower than max_established".into()));
         }
         let b = &self.bootstrap;
-        if self.bootstrap_node && !self.markets.subscribe.is_empty() {
-            return Err(invalid("markets.subscribe", "a bootstrap node joins no market: leave it empty".into()));
-        }
         if b.session_secs.is_some_and(|s| !(2..=300).contains(&s)) {
             return Err(invalid("bootstrap.session_secs", "must be between 2 and 300".into()));
         }
@@ -493,19 +469,15 @@ impl Config {
             return Err(invalid("connections.rotation_interval_secs", "must be 0 (off) or at least 60".into()));
         }
 
-        for m in &self.markets.subscribe {
-            validate_market(m).map_err(|e| invalid("markets.subscribe", e.to_string()))?;
+        let m = &self.makers;
+        if m.max_ttl_secs == 0 || m.max_ttl_secs > 3600 {
+            return Err(invalid("makers.max_ttl_secs", "must be between 1 and 3600".into()));
         }
-
-        let o = &self.offers;
-        if o.max_ttl_secs == 0 || o.max_ttl_secs > 3600 {
-            return Err(invalid("offers.max_ttl_secs", "must be between 1 and 3600".into()));
+        if m.rate_limit_burst == 0 || m.rate_limit_period_secs == 0 {
+            return Err(invalid("makers.rate_limit_*", "burst and period must be positive".into()));
         }
-        if o.rate_limit_burst == 0 || o.rate_limit_period_secs == 0 {
-            return Err(invalid("offers.rate_limit_*", "burst and period must be positive".into()));
-        }
-        if o.max_books_per_maker == 0 || o.max_book_entries == 0 || o.max_sides == 0 || o.max_levels_per_side == 0 {
-            return Err(invalid("offers", "limits must be positive".into()));
+        if m.max_makers == 0 {
+            return Err(invalid("makers.max_makers", "must be positive".into()));
         }
 
         if self.snapshot.enabled {
@@ -632,9 +604,7 @@ mod tests {
     fn example_config_loads() {
         let c = Config::from_toml_str(include_str!("../../../node.example.toml")).unwrap();
         assert!(!c.bootstrap_node);
-        let seed = include_str!("../../../node.example.toml")
-            .replace("bootstrap_node = false", "bootstrap_node = true")
-            .replace("subscribe = [\"KAS-BTC\"]", "subscribe = []");
+        let seed = include_str!("../../../node.example.toml").replace("bootstrap_node = false", "bootstrap_node = true");
         let c = Config::from_toml_str(&seed).unwrap_or_else(|e| panic!("{e}"));
         let r = c.resolve().unwrap();
         assert!(r.bootstrap_node);
@@ -648,9 +618,9 @@ mod tests {
         assert_eq!(c.connections.min_outbound, 4);
         assert_eq!(c.connections.max_established, 50);
         assert_eq!(c.connections.max_established_incoming, 30);
-        assert_eq!(c.offers.max_book_entries, 50_000);
-        assert_eq!(c.offers.full_book_policy, FullBookPolicy::NewestFirst);
-        assert_eq!(c.offers.max_ttl_secs, 180);
+        assert_eq!(c.makers.max_makers, 50_000);
+        assert_eq!(c.makers.full_store_policy, FullStorePolicy::NewestFirst);
+        assert_eq!(c.makers.max_ttl_secs, 180);
         assert_eq!(c.clearnet.unwrap().listen.len(), 2);
     }
 
@@ -678,10 +648,11 @@ mod tests {
             tor_toml("[jsonrpc]\nenabled = true\nallowed_origins = [\"*\"]\n"),
             tor_toml("[snapshot]\nenabled = true\n"),
             tor_toml("[anti_spam]\nkind = \"pow\"\n"),
-            tor_toml("[markets]\nsubscribe = [\"apple-usd\"]\n"),
+            tor_toml("[makers]\nmax_makers = 0\n"),
+            tor_toml("[makers]\nmax_ttl_secs = 0\n"),
+            tor_toml("[markets]\nsubscribe = [\"KAS-BTC\"]\n"), // markets are gone
             tor_toml("[connections]\nmin_outbound = 9\n"),
             tor_toml("[connections]\nrotation_interval_secs = 30\n"),
-            format!("bootstrap_node = true\n{}", tor_toml("[markets]\nsubscribe = [\"KAS-BTC\"]\n")),
             tor_toml("[bootstrap]\nsession_secs = 1\n"),
             tor_toml("[bootstrap]\nmax_sessions = 0\n"),
             tor_toml("[unknown]\nx = 1\n"),

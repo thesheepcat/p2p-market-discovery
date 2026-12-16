@@ -1,4 +1,4 @@
-//! Prometheus metrics: libp2p's own metrics plus validation, book and connectivity counters,
+//! Prometheus metrics: libp2p's own metrics plus validation, maker-list and connectivity counters,
 //! served as OpenMetrics text on a loopback-only HTTP endpoint.
 
 use std::net::SocketAddr;
@@ -20,11 +20,11 @@ pub struct NodeMetrics {
     pub libp2p: Arc<libp2p::metrics::Metrics>,
     validation: Family<Labels, Counter>,
     published: Family<Labels, Counter>,
-    book_events: Family<Labels, Counter>,
+    maker_events: Family<Labels, Counter>,
     rotations: Family<Labels, Counter>,
     bootstrap_sessions: Family<Labels, Counter>,
     connections_denied: Counter,
-    book_entries: Gauge,
+    online_makers: Gauge,
     connected_peers: Gauge,
     outbound_peers: Gauge,
     resident_memory: Gauge,
@@ -53,8 +53,12 @@ impl NodeMetrics {
         sub.register("validation", "Validated messages by outcome and failed step", validation.clone());
         let published = Family::<Labels, Counter>::default();
         sub.register("published", "Locally published messages by result", published.clone());
-        let book_events = Family::<Labels, Counter>::default();
-        sub.register("book_events", "Offer book changes by kind", book_events.clone());
+        let maker_events = Family::<Labels, Counter>::default();
+        sub.register(
+            "maker_events",
+            "Maker list changes by kind (online, updated, offline_announced, expired, evicted)",
+            maker_events.clone(),
+        );
         let rotations = Family::<Labels, Counter>::default();
         sub.register("rotations", "Outbound peer rotations by result", rotations.clone());
         let bootstrap_sessions = Family::<Labels, Counter>::default();
@@ -65,8 +69,8 @@ impl NodeMetrics {
         );
         let connections_denied = Counter::default();
         sub.register("connections_denied", "Incoming connections refused (limits, block list)", connections_denied.clone());
-        let book_entries = Gauge::default();
-        sub.register("book_entries", "Live books in the local offer book", book_entries.clone());
+        let online_makers = Gauge::default();
+        sub.register("online_makers", "Makers in the local list of online makers", online_makers.clone());
         let connected_peers = Gauge::default();
         sub.register("connected_peers", "Connected peers", connected_peers.clone());
         let outbound_peers = Gauge::default();
@@ -75,11 +79,11 @@ impl NodeMetrics {
             libp2p,
             validation,
             published,
-            book_events,
+            maker_events,
             rotations,
             bootstrap_sessions,
             connections_denied,
-            book_entries,
+            online_makers,
             connected_peers,
             outbound_peers,
             resident_memory,
@@ -96,8 +100,8 @@ impl NodeMetrics {
         self.published.get_or_create(&vec![("result".into(), result.into())]).inc();
     }
 
-    pub fn book_event(&self, kind: &str) {
-        self.book_events.get_or_create(&vec![("kind".into(), kind.into())]).inc();
+    pub fn maker_event(&self, kind: &str) {
+        self.maker_events.get_or_create(&vec![("kind".into(), kind.into())]).inc();
     }
 
     pub fn rotation(&self, result: &str) {
@@ -112,8 +116,8 @@ impl NodeMetrics {
         self.connections_denied.inc();
     }
 
-    pub fn set_book_entries(&self, n: usize) {
-        self.book_entries.set(n as i64);
+    pub fn set_online_makers(&self, n: usize) {
+        self.online_makers.set(n as i64);
     }
 
     pub fn set_peers(&self, connected: usize, outbound: usize) {

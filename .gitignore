@@ -2,6 +2,7 @@
 testing/testbed/runs/
 testing/tor-network/runs/
 testing/tor-network/docker-compose.yml
+__pycache__/
 
 # Kept private
 /DECISIONS.md

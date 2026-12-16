@@ -21,7 +21,7 @@ use crate::makers::{Fleet, FleetConfig, Origins, SimMaker, now_ms};
 use crate::report::{Report, Summary, summary_json};
 
 const READY_TIMEOUT: Duration = Duration::from_secs(240);
-const BOOK_TTL: Duration = Duration::from_secs(180);
+const ANNOUNCEMENT_TTL: Duration = Duration::from_secs(180);
 
 pub struct Ctx {
     pub tb: Testbed,
@@ -32,7 +32,7 @@ pub struct Ctx {
 /// Targets from the specification's acceptance criteria; the Tor-like profile uses the Tor ones.
 struct Targets {
     propagation_p95_ms: f64,
-    cancel_p95_ms: f64,
+    offline_p95_ms: f64,
     expiry_max_ms: f64,
     fresh_taker_ms: f64,
     rss_bytes: f64,
@@ -44,7 +44,7 @@ impl Ctx {
         let tor = self.tb.netem.is_tor_like();
         Targets {
             propagation_p95_ms: if tor { 15_000.0 } else { 3_000.0 },
-            cancel_p95_ms: if tor { 15_000.0 } else { 3_000.0 },
+            offline_p95_ms: if tor { 15_000.0 } else { 3_000.0 },
             expiry_max_ms: 5_000.0,
             fresh_taker_ms: 90_000.0,
             rss_bytes: 200.0 * 1024.0 * 1024.0,
@@ -52,7 +52,7 @@ impl Ctx {
         }
     }
 
-    /// Indices of the running regular nodes that join the market (dedicated bootstrap nodes
+    /// Indices of the running regular nodes that join the makers topic (dedicated bootstrap nodes
     /// excluded).
     pub async fn running(&self) -> Vec<usize> {
         let names = self.backend.running_names().await;
@@ -91,7 +91,7 @@ struct ProbeResult {
     phase: &'static str,
 }
 
-/// Publishes one book from a fresh maker through `origin` and waits until every node in
+/// Publishes one MakerOnline from a fresh maker through `origin` and waits until every node in
 /// `expected` reports it (or `timeout`).
 async fn probe(
     cluster: &Arc<Cluster>,
@@ -102,7 +102,7 @@ async fn probe(
 ) -> ProbeResult {
     let mut maker = SimMaker::new(rand::thread_rng().r#gen::<u32>() as usize);
     tracker.watch(&maker.hex);
-    let envelope = maker.signed_book(&cluster.tb.market, BOOK_TTL.as_millis() as u64);
+    let envelope = maker.signed_online(ANNOUNCEMENT_TTL.as_millis() as u64);
     let t0 = Instant::now();
     let origin_name = cluster.node(origin).name.clone();
     if let Err(e) = cluster.publish(origin, envelope).await {
@@ -117,8 +117,8 @@ async fn probe(
             phase: "",
         };
     }
-    let all = tracker.wait_coverage(&maker.hex, Arrival::Book(1), &expected, t0 + timeout).await;
-    let got = tracker.arrivals(&maker.hex, Arrival::Book(1));
+    let all = tracker.wait_coverage(&maker.hex, Arrival::Online(1), &expected, t0 + timeout).await;
+    let got = tracker.arrivals(&maker.hex, Arrival::Online(1));
     tracker.unwatch(&maker.hex);
     let latencies_ms: Vec<f64> = expected
         .iter()
@@ -194,18 +194,19 @@ fn probe_loop(
     (stop, handle)
 }
 
-/// For each node, how many of `makers` it holds (via the Offers call); `None` if unreachable.
+/// For each node, how many of `makers` it lists online (via the OnlineMakers call); `None` if
+/// unreachable.
 async fn fleet_holdings(cluster: &Arc<Cluster>, nodes: &[usize], makers: &HashSet<String>) -> Vec<Option<usize>> {
     futures::future::join_all(nodes.iter().map(|&i| async move {
         let mut c = cluster.client(i).await.ok()?;
-        let req = pb::OffersRequest { market: cluster.tb.market.clone(), swap_type: String::new() };
-        let r = tokio::time::timeout(Duration::from_secs(10), c.offers(req)).await.ok()?.ok()?;
-        Some(r.into_inner().books.iter().filter(|b| makers.contains(&b.maker_pubkey_hex)).count())
+        let req = pb::OnlineMakersRequest { filter: None };
+        let r = tokio::time::timeout(Duration::from_secs(10), c.online_makers(req)).await.ok()?.ok()?;
+        Some(r.into_inner().makers.iter().filter(|m| makers.contains(&m.maker_pubkey_hex)).count())
     }))
     .await
 }
 
-/// Waits until every node holds every fleet maker's book.
+/// Waits until every node lists every fleet maker online.
 async fn wait_fleet_everywhere(
     cluster: &Arc<Cluster>,
     nodes: &[usize],
@@ -235,7 +236,7 @@ async fn wait_fleet_everywhere(
 
 #[derive(Debug, Clone, Args, Serialize)]
 pub struct PropagationParams {
-    /// Number of probe offers, each from a fresh maker through a random node.
+    /// Number of probe announcements, each from a fresh maker through a random node.
     #[arg(long, default_value_t = 30)]
     pub samples: usize,
     /// Time between probes.
@@ -263,7 +264,7 @@ pub async fn propagation(ctx: &Ctx, p: PropagationParams) -> Result<Report> {
             FleetConfig {
                 count: p.background_makers,
                 refresh: Duration::from_secs(60),
-                ttl: BOOK_TTL,
+                ttl: ANNOUNCEMENT_TTL,
                 initial_spread: Duration::from_secs(60),
             },
         )
@@ -355,7 +356,7 @@ pub async fn fresh_taker(ctx: &Ctx, p: FreshTakerParams) -> Result<Report> {
         FleetConfig {
             count: p.makers,
             refresh: Duration::from_secs(p.refresh_s),
-            ttl: BOOK_TTL,
+            ttl: ANNOUNCEMENT_TTL,
             initial_spread: Duration::from_secs(10),
         },
     );
@@ -369,7 +370,7 @@ pub async fn fresh_taker(ctx: &Ctx, p: FreshTakerParams) -> Result<Report> {
             return Err(e);
         }
     };
-    eprintln!("network holds the full book ({fill:.1} s); starting {}...", late.name);
+    eprintln!("every node lists every maker ({fill:.1} s); starting {}...", late.name);
 
     let t0 = Instant::now();
     ctx.backend.start(std::slice::from_ref(&late.name)).await?;
@@ -395,7 +396,7 @@ pub async fn fresh_taker(ctx: &Ctx, p: FreshTakerParams) -> Result<Report> {
                 t_full = Some(el);
             }
             if last_sample.elapsed() >= Duration::from_secs(5) || t_full.is_some() {
-                timeline.push(json!({"t_s": (el * 10.0).round() / 10.0, "books": held, "peers": s.connected_peers}));
+                timeline.push(json!({"t_s": (el * 10.0).round() / 10.0, "makers": held, "peers": s.connected_peers}));
                 last_sample = Instant::now();
             }
         }
@@ -410,19 +411,19 @@ pub async fn fresh_taker(ctx: &Ctx, p: FreshTakerParams) -> Result<Report> {
         "node": late.name,
         "network_fill_s": fill,
         "api_up_s": t_api, "first_peer_s": t_peer, "mesh_s": t_mesh,
-        "half_book_s": t_half, "full_book_s": t_full,
+        "half_makers_s": t_half, "all_makers_s": t_full,
         "fleet_published": stats.0, "fleet_failed": stats.1,
         "timeline": timeline,
     });
     report.check(
-        "full book after start",
+        "every maker listed after start",
         format!("<= {:.0} s (no snapshot)", t.fresh_taker_ms / 1000.0),
         t_full.map(|v| format!("{v:.1} s")).unwrap_or_else(|| format!("not reached in {} s", p.timeout_s)),
         t_full.is_some_and(|v| v * 1000.0 <= t.fresh_taker_ms),
     );
     let secs = |v: Option<f64>| v.map(|v| format!("{v:.1} s")).unwrap_or_else(|| "never".into());
     report.notes.push(format!(
-        "api up {}, first peer {}, mesh {}, half the book {}",
+        "api up {}, first peer {}, mesh {}, half the makers {}",
         secs(t_api),
         secs(t_peer),
         secs(t_mesh),
@@ -439,9 +440,9 @@ pub async fn fresh_taker(ctx: &Ctx, p: FreshTakerParams) -> Result<Report> {
 
 #[derive(Debug, Clone, Args, Serialize)]
 pub struct ExpiryParams {
-    /// Books published with a short lifetime and never refreshed.
+    /// Makers announcing once with a short lifetime and never refreshing.
     #[arg(long, default_value_t = 10)]
-    pub books: usize,
+    pub makers: usize,
     /// Their lifetime.
     #[arg(long, default_value_t = 20)]
     pub ttl_s: u64,
@@ -460,23 +461,23 @@ pub async fn expiry(ctx: &Ctx, p: ExpiryParams) -> Result<Report> {
     let (anchor_i, anchor_ms) = (Instant::now(), now_ms());
 
     let mut makers = Vec::new();
-    for i in 0..p.books {
+    for i in 0..p.makers {
         let mut m = SimMaker::new(i);
         tracker.watch(&m.hex);
-        let book = m.next_book(&ctx.tb.market, p.ttl_s * 1000);
-        let expires = book.expires_at_ms;
+        let online = m.next_online(p.ttl_s * 1000);
+        let expires = online.expires_at_ms;
         let origin = *nodes.choose(&mut rand::thread_rng()).unwrap();
-        ctx.cluster.publish(origin, m.key.sign_book(book)).await?;
+        ctx.cluster.publish(origin, m.key.sign_online(online)).await?;
         makers.push((m, expires));
     }
     let delivered_by = Instant::now() + Duration::from_secs(p.ttl_s.saturating_sub(2).max(1));
     let mut delivered = 0;
     for (m, _) in &makers {
-        if tracker.wait_coverage(&m.hex, Arrival::Book(1), &nodes, delivered_by).await {
+        if tracker.wait_coverage(&m.hex, Arrival::Online(1), &nodes, delivered_by).await {
             delivered += 1;
         }
     }
-    eprintln!("{delivered}/{} books on every node; waiting for expiry...", makers.len());
+    eprintln!("{delivered}/{} makers listed on every node; waiting for expiry...", makers.len());
     let last_expiry = makers.iter().map(|(_, e)| *e).max().unwrap_or(0);
     let deadline = anchor_i + Duration::from_millis(last_expiry.saturating_sub(anchor_ms) + p.timeout_s * 1000);
     let mut lat = Vec::new();
@@ -484,7 +485,7 @@ pub async fn expiry(ctx: &Ctx, p: ExpiryParams) -> Result<Report> {
     for (m, expires) in &makers {
         tracker.wait_coverage(&m.hex, Arrival::Expired, &nodes, deadline).await;
         let got = tracker.arrivals(&m.hex, Arrival::Expired);
-        let holders = tracker.arrivals(&m.hex, Arrival::Book(1));
+        let holders = tracker.arrivals(&m.hex, Arrival::Online(1));
         for i in &nodes {
             if !holders.contains_key(i) {
                 continue; // never had it
@@ -501,7 +502,7 @@ pub async fn expiry(ctx: &Ctx, p: ExpiryParams) -> Result<Report> {
     let t = ctx.targets();
     let s = Summary::of(&lat);
     report.results = json!({
-        "books": makers.len(), "delivered_everywhere": delivered,
+        "makers": makers.len(), "delivered_everywhere": delivered,
         "removals_expected": expected, "removals_seen": removed,
         "removal_after_expiry_ms": summary_json(&lat),
     });
@@ -516,48 +517,48 @@ pub async fn expiry(ctx: &Ctx, p: ExpiryParams) -> Result<Report> {
     Ok(report)
 }
 
-// ---- cancel ------------------------------------------------------------------------------------
+// ---- offline -----------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Args, Serialize)]
-pub struct CancelParams {
+pub struct OfflineParams {
+    /// Makers that come online, then announce MakerOffline.
     #[arg(long, default_value_t = 10)]
-    pub books: usize,
+    pub makers: usize,
     #[arg(long, default_value_t = 30)]
     pub timeout_s: u64,
 }
 
-pub async fn cancel(ctx: &Ctx, p: CancelParams) -> Result<Report> {
-    let mut report = Report::new("cancel", &ctx.tb, serde_json::to_value(&p)?);
+pub async fn offline(ctx: &Ctx, p: OfflineParams) -> Result<Report> {
+    let mut report = Report::new("offline", &ctx.tb, serde_json::to_value(&p)?);
     let started = Instant::now();
     let nodes = ctx.ready_nodes().await?;
     let tracker = Tracker::start(&ctx.cluster, &nodes);
     tracker.wait_streaming(&nodes, Duration::from_secs(30)).await?;
-    let market = ctx.tb.market.clone();
 
     let mut makers = Vec::new();
-    for i in 0..p.books {
+    for i in 0..p.makers {
         let mut m = SimMaker::new(i);
         tracker.watch(&m.hex);
-        let envelope = m.signed_book(&market, BOOK_TTL.as_millis() as u64);
+        let envelope = m.signed_online(ANNOUNCEMENT_TTL.as_millis() as u64);
         let origin = *nodes.choose(&mut rand::thread_rng()).unwrap();
         ctx.cluster.publish(origin, envelope.clone()).await?;
         makers.push((m, envelope));
     }
     let by = Instant::now() + Duration::from_secs(p.timeout_s);
     for (m, _) in &makers {
-        tracker.wait_coverage(&m.hex, Arrival::Book(1), &nodes, by).await;
+        tracker.wait_coverage(&m.hex, Arrival::Online(1), &nodes, by).await;
     }
 
-    eprintln!("cancelling {} books...", makers.len());
+    eprintln!("{} makers announce MakerOffline...", makers.len());
     let mut lat = Vec::new();
     let (mut expected, mut removed) = (0, 0);
     for (m, _) in makers.iter_mut() {
         let origin = *nodes.choose(&mut rand::thread_rng()).unwrap();
         let t0 = Instant::now();
-        ctx.cluster.publish(origin, m.signed_cancel(&market)).await?;
-        tracker.wait_coverage(&m.hex, Arrival::Cancelled, &nodes, t0 + Duration::from_secs(p.timeout_s)).await;
-        let holders = tracker.arrivals(&m.hex, Arrival::Book(1));
-        let got = tracker.arrivals(&m.hex, Arrival::Cancelled);
+        ctx.cluster.publish(origin, m.signed_offline()).await?;
+        tracker.wait_coverage(&m.hex, Arrival::Offline, &nodes, t0 + Duration::from_secs(p.timeout_s)).await;
+        let holders = tracker.arrivals(&m.hex, Arrival::Online(1));
+        let got = tracker.arrivals(&m.hex, Arrival::Offline);
         for i in nodes.iter().filter(|i| holders.contains_key(i)) {
             expected += 1;
             if let Some(t) = got.get(i) {
@@ -569,7 +570,7 @@ pub async fn cancel(ctx: &Ctx, p: CancelParams) -> Result<Report> {
         }
     }
 
-    // Replay: the old signed book, sent again after the cancel, must be refused and not re-added.
+    // Replay: the old MakerOnline, sent again after MakerOffline, must be refused and not re-added.
     let mut refused = 0;
     for (_, envelope) in &makers {
         let origin = *nodes.choose(&mut rand::thread_rng()).unwrap();
@@ -585,18 +586,18 @@ pub async fn cancel(ctx: &Ctx, p: CancelParams) -> Result<Report> {
     let t = ctx.targets();
     let s = Summary::of(&lat);
     report.results = json!({
-        "books": makers.len(), "removals_expected": expected, "removals_seen": removed,
-        "cancel_latency_ms": summary_json(&lat), "replays_refused": refused, "replayed_books_held": readded,
+        "makers": makers.len(), "removals_expected": expected, "removals_seen": removed,
+        "offline_latency_ms": summary_json(&lat), "replays_refused": refused, "replayed_makers_listed": readded,
     });
     report.check("removed everywhere", "100 %", format!("{removed}/{expected}"), expected > 0 && removed == expected);
     report.check(
-        "cancel latency p95",
-        format!("<= {:.0} ms", t.cancel_p95_ms),
+        "offline latency p95",
+        format!("<= {:.0} ms", t.offline_p95_ms),
         s.as_ref().map(|s| format!("{:.0} ms", s.p95)).unwrap_or("n/a".into()),
-        s.is_some_and(|s| s.p95 <= t.cancel_p95_ms),
+        s.is_some_and(|s| s.p95 <= t.offline_p95_ms),
     );
     report.check("replay refused", format!("{} of {}", makers.len(), makers.len()), refused.to_string(), refused == makers.len());
-    report.check("replay not re-added", "0 books", readded.to_string(), readded == 0);
+    report.check("replay not re-added", "0 makers", readded.to_string(), readded == 0);
     report.duration_s = started.elapsed().as_secs_f64();
     Ok(report)
 }
@@ -640,7 +641,7 @@ pub async fn load(ctx: &Ctx, p: LoadParams) -> Result<Report> {
         FleetConfig {
             count: p.makers,
             refresh: Duration::from_secs(p.refresh_s),
-            ttl: BOOK_TTL,
+            ttl: ANNOUNCEMENT_TTL,
             initial_spread: Duration::from_secs(p.refresh_s),
         },
     );
@@ -656,14 +657,15 @@ pub async fn load(ctx: &Ctx, p: LoadParams) -> Result<Report> {
         let m = ctx.cluster.all_metrics(&nodes).await;
         let el = t0.elapsed().as_secs_f64();
         let rss_max = m.iter().flatten().map(|m| m.rss()).fold(0.0, f64::max);
-        let books: Vec<u64> = ctx.cluster.statuses(&nodes).await.iter().flatten().map(|s| ctx.cluster.market_books(s)).collect();
+        let listed: Vec<u64> =
+            ctx.cluster.statuses(&nodes).await.iter().flatten().map(|s| ctx.cluster.online_makers(s)).collect();
         eprintln!(
-            "  t={el:>5.0}s  published={} failed={}  max RSS {:.1} MB  books min/max {}/{}",
+            "  t={el:>5.0}s  published={} failed={}  max RSS {:.1} MB  makers listed min/max {}/{}",
             fleet.stats.published.load(Ordering::Relaxed),
             fleet.stats.failed.load(Ordering::Relaxed),
             rss_max / 1048576.0,
-            books.iter().min().unwrap_or(&0),
-            books.iter().max().unwrap_or(&0)
+            listed.iter().min().unwrap_or(&0),
+            listed.iter().max().unwrap_or(&0)
         );
         samples.push((el, m));
     }
@@ -704,7 +706,7 @@ pub async fn load(ctx: &Ctx, p: LoadParams) -> Result<Report> {
             "node": ctx.tb.nodes[i].name,
             "rss_peak_mb": rss_peak / 1048576.0,
             "in_kbps": rate.map(|r| r.0 / 1024.0), "out_kbps": rate.map(|r| r.1 / 1024.0),
-            "fleet_books_at_end": holdings[k],
+            "fleet_makers_at_end": holdings[k],
         }));
     }
     let held_min = holdings.iter().map(|h| h.unwrap_or(0)).min().unwrap_or(0);
@@ -716,7 +718,7 @@ pub async fn load(ctx: &Ctx, p: LoadParams) -> Result<Report> {
         "fleet_published": stats.0, "fleet_failed": stats.1,
         "bandwidth_kbps_per_node": summary_json(&bw_kb),
         "rss_peak_mb_per_node": summary_json(&rss_mb),
-        "fleet_books_min_at_end": held_min,
+        "fleet_makers_min_at_end": held_min,
         "probes": probe_summary(&probe_results),
         "events_lagged": tracker.lagged.load(Ordering::Relaxed),
         "nodes": per_node,
@@ -737,7 +739,7 @@ pub async fn load(ctx: &Ctx, p: LoadParams) -> Result<Report> {
     );
     report.check(
         "every node holds every maker",
-        format!("{} books", makers.len()),
+        format!("{} makers", makers.len()),
         format!("worst node {held_min}"),
         held_min == makers.len(),
     );
@@ -808,7 +810,7 @@ pub async fn churn(ctx: &Ctx, p: ChurnParams) -> Result<Report> {
         FleetConfig {
             count: p.makers,
             refresh: Duration::from_secs(p.refresh_s),
-            ttl: BOOK_TTL,
+            ttl: ANNOUNCEMENT_TTL,
             initial_spread: Duration::from_secs(10),
         },
     );
@@ -881,7 +883,7 @@ pub async fn churn(ctx: &Ctx, p: ChurnParams) -> Result<Report> {
         "victims": victim_names,
         "phases": phases,
         "recovery_ready_s": summary_json(&ready),
-        "recovery_full_book_s": summary_json(&full),
+        "recovery_all_makers_s": summary_json(&full),
         "recovered": full_s.len(),
         "event_stream_reconnects": tracker.reconnects.load(Ordering::Relaxed),
     });
@@ -901,7 +903,7 @@ pub async fn churn(ctx: &Ctx, p: ChurnParams) -> Result<Report> {
     let full_max = full.iter().copied().fold(0.0, f64::max);
     let target_s = (p.refresh_s + 30) as f64;
     report.check(
-        "restarted nodes recover the full book",
+        "restarted nodes list every maker again",
         format!("all {} within {target_s:.0} s", victims.len()),
         format!("{}/{} (slowest {:.1} s)", full_s.len(), victims.len(), full_max),
         full_s.len() == victims.len() && full_max <= target_s,
@@ -942,14 +944,7 @@ pub async fn adversary(ctx: &Ctx, p: AdversaryParams) -> Result<Report> {
     let (stop_probes, probes) =
         probe_loop(&ctx.cluster, &tracker, &alive, &phase, Duration::from_millis(p.probe_interval_ms), Duration::from_secs(15));
 
-    let mut args = vec![
-        "--duration-s".to_string(),
-        p.duration_s.to_string(),
-        "--rate".into(),
-        p.rate.to_string(),
-        "--market".into(),
-        ctx.tb.market.clone(),
-    ];
+    let mut args = vec!["--duration-s".to_string(), p.duration_s.to_string(), "--rate".into(), p.rate.to_string()];
     for &t in &targets {
         args.push("--target".into());
         args.push(ctx.tb.nodes[t].multiaddr());

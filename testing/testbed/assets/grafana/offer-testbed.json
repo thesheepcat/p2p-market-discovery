@@ -1,6 +1,6 @@
 {
  "uid": "offer-testbed",
- "title": "P2P offers testbed",
+ "title": "P2P makers-online testbed",
  "timezone": "browser",
  "schemaVersion": 39,
  "version": 1,
@@ -55,7 +55,7 @@
   },
   {
    "type": "stat",
-   "title": "Books (median node)",
+   "title": "Online makers (median node)",
    "datasource": {
     "type": "prometheus",
     "uid": "prom"
@@ -84,7 +84,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "quantile(0.5, offer_node_book_entries)",
+     "expr": "quantile(0.5, offer_node_online_makers)",
      "datasource": {
       "type": "prometheus",
       "uid": "prom"
@@ -309,7 +309,7 @@
   },
   {
    "type": "timeseries",
-   "title": "Books held per node",
+   "title": "Online makers per node",
    "datasource": {
     "type": "prometheus",
     "uid": "prom"
@@ -351,7 +351,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "offer_node_book_entries",
+     "expr": "offer_node_online_makers",
      "legendFormat": "{{node}}",
      "datasource": {
       "type": "prometheus",
@@ -633,7 +633,7 @@
   },
   {
    "type": "timeseries",
-   "title": "Book changes (all nodes)",
+   "title": "Maker list changes (all nodes)",
    "datasource": {
     "type": "prometheus",
     "uid": "prom"
@@ -675,7 +675,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum by (kind) (rate(offer_node_book_events_total[1m]))",
+     "expr": "sum by (kind) (rate(offer_node_maker_events_total[1m]))",
      "legendFormat": "{{kind}}",
      "datasource": {
       "type": "prometheus",

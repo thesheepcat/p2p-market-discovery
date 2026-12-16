@@ -123,8 +123,6 @@ peers = {bootstrap:?}
 [connections]
 min_peers = 2
 min_outbound = 1
-[markets]
-subscribe = ["{MARKET}"]
 "#,
         dir.path().display()
     );
@@ -149,25 +147,24 @@ async fn tor_mode_propagates_through_socks5_only() {
     let mesh_ok = wait_for(Duration::from_secs(20), || async {
         let sa = a.handle.status().await.unwrap();
         let sb = b.handle.status().await.unwrap();
-        [sa, sb].iter().all(|s| s.mesh.iter().any(|m| m.mesh_peers >= 1))
+        [sa, sb].iter().all(|s| s.mesh.mesh_peers >= 1)
     })
     .await;
     assert!(mesh_ok, "tor nodes did not form a mesh");
 
     let key = MakerSigningKey::generate(KeyType::Secp256k1Schnorr);
-    let mut book = sample_book(MARKET, b.handle.now_ms(), 1, 180_000);
-    book.swap_endpoint = b.onion_host.clone();
-    book.contact = contact.iter().map(|c| c.to_string()).collect();
-    b.handle.publish_book(book, &key).await.unwrap();
-    let got = wait_for(Duration::from_secs(5), || async { a.handle.offers(MARKET).await.unwrap().len() == 1 }).await;
-    assert!(got, "offer did not cross the tor link");
-    let payload = a.handle.offers(MARKET).await.unwrap()[0].to_satkas_payload();
-    assert_eq!(payload["onion"], b.onion_host);
+    let mut online = sample_online(b.handle.now_ms(), 1, 180_000);
+    online.swap_endpoint = b.onion_host.clone();
+    online.contact = contact.iter().map(|c| c.to_string()).collect();
+    b.handle.publish_online(online, &key).await.unwrap();
+    let got = wait_for(Duration::from_secs(5), || async { a.handle.online_makers().await.unwrap().len() == 1 }).await;
+    assert!(got, "announcement did not cross the tor link");
+    assert_eq!(a.handle.online_makers().await.unwrap()[0].online.swap_endpoint, b.onion_host);
 
     // A clearnet swap endpoint is refused in tor mode.
-    let mut clear = sample_book(MARKET, b.handle.now_ms(), 2, 180_000);
+    let mut clear = sample_online(b.handle.now_ms(), 2, 180_000);
     clear.swap_endpoint = "swap.example.com".into();
-    assert!(matches!(b.handle.publish_book(clear, &key).await, Err(NodeError::Validation(_))));
+    assert!(matches!(b.handle.publish_online(clear, &key).await, Err(NodeError::Validation(_))));
 
     // Every outbound connection went through SOCKS to an onion name, with a per-peer username
     // (stream isolation).

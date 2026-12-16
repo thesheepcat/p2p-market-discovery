@@ -1,13 +1,16 @@
 // satkas maker over the p2p-offers gRPC API (Unix socket).
 //
-// Publishes the maker's book every 60 seconds and withdraws it (signed Cancel) on Ctrl+C.
+// Announces "I'm ONLINE" (a signed MakerOnline: the swap directions served and the swap endpoint)
+// every 60 seconds, and "I'm OFFLINE" (a signed MakerOffline) on Ctrl+C or SIGTERM. Prices and
+// amounts are not published: takers ask the maker directly at its swap endpoint.
 //
 // Setup (in this folder):  npm install
 // Run (Node.js 22.18 or later runs TypeScript directly):
-//   node maker_grpc.ts --data-dir ~/.p2p-offers --secret-hex <satkas node key> --swap-endpoint <swap server>
+//   node maker_grpc.ts --data-dir ~/.p2p-offers --secret-hex <satkas node key> --swap-endpoint <swap server> \
+//       --direction KAS:BTC --direction BTC:KAS
 
 import { createHash, randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,25 +20,22 @@ import * as protoLoader from "@grpc/proto-loader";
 import { schnorr } from "@noble/curves/secp256k1.js";
 import protobuf from "protobufjs";
 
-const MARKET = "KAS-BTC";
-const TTL_MS = 180_000; // the node refuses books that live longer than 3 minutes
-const REFRESH_MS = 60_000;
-const BOOK_DOMAIN = Buffer.from("p2p-offers/v1/book\0");
-const CANCEL_DOMAIN = Buffer.from("p2p-offers/v1/cancel\0");
+const TTL_MS = 180_000; // the node refuses announcements that live longer than 3 minutes
+const REFRESH_MS = 60_000; // re-announce well before expiry; the node does not decide this, the maker does
+const ONLINE_DOMAIN = Buffer.from("makers-online/v1/online\0");
+const OFFLINE_DOMAIN = Buffer.from("makers-online/v1/offline\0");
 
-const repo = fileURLToPath(new URL("../../../", import.meta.url));
-const apiProto = join(repo, "proto/api.proto");
-const offerProto = join(repo, "crates/offer-node/proto/offer.proto");
+const makersProto = fileURLToPath(new URL("../../../crates/offer-node/proto/makers.proto", import.meta.url));
 
 // ---- signing ------------------------------------------------------------------------------------
 
-const offers = protobuf.loadSync(offerProto); // field names become camelCase
-const MakerBook = offers.lookupType("offers.v1.MakerBook");
-const Cancel = offers.lookupType("offers.v1.Cancel");
-const Envelope = offers.lookupType("offers.v1.Envelope");
+const makers = protobuf.loadSync(makersProto); // field names become camelCase
+const MakerOnline = makers.lookupType("makers.v1.MakerOnline");
+const MakerOffline = makers.lookupType("makers.v1.MakerOffline");
+const Envelope = makers.lookupType("makers.v1.Envelope");
 
-type Level = { price: number; minAmount: number; maxAmount: number };
-type Ladders = Record<string, Level[]>; // satkas shape: { sat2kas: [...], kas2sat: [...] }
+/** A swap direction from the taker's side: ["KAS", "BTC"] means a taker can swap KAS into BTC. */
+type Direction = [from: string, to: string];
 
 /** BIP340 Schnorr signature over SHA-256(domain || body), with the satkas node key. */
 function sign(secret: Uint8Array, domain: Buffer, body: Uint8Array): Uint8Array {
@@ -43,66 +43,65 @@ function sign(secret: Uint8Array, domain: Buffer, body: Uint8Array): Uint8Array 
   return schnorr.sign(digest, secret);
 }
 
-/** A signed Envelope with the maker's whole book. */
-function signedBook(secret: Uint8Array, swapEndpoint: string, ladders: Ladders): Uint8Array {
+/** A signed Envelope saying "I'm ONLINE": the directions served and where takers reach the maker. */
+function signedOnline(secret: Uint8Array, swapEndpoint: string, directions: Direction[]): Uint8Array {
   const now = Date.now();
-  const body = MakerBook.encode(
-    MakerBook.fromObject({
+  const body = MakerOnline.encode(
+    MakerOnline.fromObject({
       version: 1,
       keyType: "SECP256K1_SCHNORR",
       makerPubkey: schnorr.getPublicKey(secret), // 32-byte x-only key
-      market: MARKET,
       createdAtMs: now,
       expiresAtMs: now + TTL_MS,
       sequence: now, // strictly increasing: the creation time in ms
+      directions: directions.map(([fromAsset, toAsset]) => ({ fromAsset, toAsset })),
       swapEndpoint,
-      sides: Object.entries(ladders).map(([swapType, levels]) => ({ swapType, levels })),
+      trustProofs: [], // placeholder for a future proof of trust (PoW, bond, ...): empty for now
     }),
   ).finish();
-  return Envelope.encode({ book: { body, signature: sign(secret, BOOK_DOMAIN, body) } }).finish();
+  return Envelope.encode({ online: { body, signature: sign(secret, ONLINE_DOMAIN, body) } }).finish();
 }
 
-/** A signed Envelope withdrawing the maker's book (the satkas `server_goodbye`). */
-function signedCancel(secret: Uint8Array): Uint8Array {
+/** A signed Envelope saying "I'm OFFLINE": every node drops the maker at once. */
+function signedOffline(secret: Uint8Array): Uint8Array {
   const now = Date.now();
-  const body = Cancel.encode(
-    Cancel.fromObject({
+  const body = MakerOffline.encode(
+    MakerOffline.fromObject({
       version: 1,
       keyType: "SECP256K1_SCHNORR",
       makerPubkey: schnorr.getPublicKey(secret),
-      market: MARKET,
       createdAtMs: now,
-      sequence: now, // greater than the last book's sequence
+      sequence: now, // greater than the last MakerOnline's sequence
     }),
   ).finish();
-  return Envelope.encode({ cancel: { body, signature: sign(secret, CANCEL_DOMAIN, body) } }).finish();
-}
-
-// ---- satkas side (replace with the real maker state) ---------------------------------------------
-
-function currentLadders(): Ladders {
-  return {
-    sat2kas: [{ price: 101, minAmount: 10_000, maxAmount: 500_000 }],
-    kas2sat: [{ price: 99, minAmount: 10_000, maxAmount: 500_000 }],
-  };
+  return Envelope.encode({ offline: { body, signature: sign(secret, OFFLINE_DOMAIN, body) } }).finish();
 }
 
 // ---- gRPC ---------------------------------------------------------------------------------------
 
+const repo = fileURLToPath(new URL("../../../", import.meta.url));
+
+/** The cookie, if the daemon wrote one (it may run with require_cookie = false). */
+function readCookie(dataDir: string): string | undefined {
+  const path = join(dataDir, ".cookie");
+  return existsSync(path) ? readFileSync(path, "utf8").trim() : undefined;
+}
+
 function connect(dataDir: string) {
-  const def = protoLoader.loadSync(apiProto, { includeDirs: [join(repo, "crates/offer-node/proto")], keepCase: true });
+  const def = protoLoader.loadSync(join(repo, "proto/api.proto"), { includeDirs: [join(repo, "crates/offer-node/proto")], keepCase: true });
   const api = grpc.loadPackageDefinition(def) as any;
-  const client = new api.offers.api.v1.OfferNode(`unix:${resolve(dataDir)}/node.sock`, grpc.credentials.createInsecure());
+  const client = new api.makers.api.v1.Node(`unix:${resolve(dataDir)}/node.sock`, grpc.credentials.createInsecure());
   const auth = new grpc.Metadata();
-  auth.set("authorization", readFileSync(join(dataDir, ".cookie"), "utf8").trim());
+  const cookie = readCookie(dataDir);
+  if (cookie) auth.set("authorization", cookie);
   return { client, auth };
 }
 
-function publish(client: any, auth: grpc.Metadata, envelope: Uint8Array): Promise<void> {
+function publish(client: any, auth: grpc.Metadata, envelope: Uint8Array, what: string): Promise<void> {
   return new Promise((done) =>
     client.PublishSigned({ envelope: Buffer.from(envelope) }, auth, (err: grpc.ServiceError | null) => {
-      // FAILED_PRECONDITION: no peer subscribed to the market yet. INVALID_ARGUMENT: the message was refused.
-      console.log(err ? `publish failed: ${grpc.status[err.code]}: ${err.details}` : "published");
+      // FAILED_PRECONDITION: no peer on the makers topic yet. INVALID_ARGUMENT: the message was refused.
+      console.log(err ? `publish ${what} failed: ${grpc.status[err.code]}: ${err.details}` : `published ${what}`);
       done();
     }),
   );
@@ -113,17 +112,23 @@ const { values: args } = parseArgs({
     "data-dir": { type: "string", default: join(homedir(), ".p2p-offers") },
     "secret-hex": { type: "string" },
     "swap-endpoint": { type: "string" },
+    direction: { type: "string", multiple: true }, // FROM:TO, taker's side, e.g. KAS:BTC
   },
 });
 if (!args["swap-endpoint"]) throw new Error("--swap-endpoint is required");
 const secret = args["secret-hex"] ? Buffer.from(args["secret-hex"], "hex") : randomBytes(32);
+const directions = (args.direction ?? ["KAS:BTC", "BTC:KAS"]).map((d) => d.split(":", 2) as Direction);
+console.log(`maker ${Buffer.from(schnorr.getPublicKey(secret)).toString("hex").slice(0, 12)}… serving ${directions.map(([f, t]) => `${f}->${t}`).join(", ")}`);
 const { client, auth } = connect(args["data-dir"]!);
 
-const refresh = () => publish(client, auth, signedBook(secret, args["swap-endpoint"]!, currentLadders()));
-await refresh();
-const timer = setInterval(refresh, REFRESH_MS); // also publish at once whenever prices change
-process.once("SIGINT", async () => {
-  clearInterval(timer);
-  await publish(client, auth, signedCancel(secret));
-  client.close();
-});
+// Re-announce every REFRESH_MS, and at once whenever the directions or the endpoint change.
+const announce = () => publish(client, auth, signedOnline(secret, args["swap-endpoint"]!, directions), "online");
+await announce();
+const timer = setInterval(announce, REFRESH_MS);
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.once(signal, async () => {
+    clearInterval(timer);
+    await publish(client, auth, signedOffline(secret), "offline");
+    client.close();
+  });
+}

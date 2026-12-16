@@ -2,7 +2,7 @@
 
 use thiserror::Error;
 
-use crate::offer::validate::ValidationError;
+use crate::maker::validate::ValidationError;
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -30,12 +30,12 @@ pub enum NodeError {
     Transport(String),
     #[error("cannot listen on {addr}: {reason}")]
     Listen { addr: String, reason: String },
-    #[error("invalid market: {0}")]
-    InvalidMarket(String),
-    #[error("offer rejected by local validation: {0}")]
+    #[error("announcement rejected by local validation: {0}")]
     Validation(#[from] ValidationError),
-    #[error("no peers subscribed to market {0}; the offer is stored locally but was not propagated")]
-    InsufficientPeers(String),
+    #[error("no peers on the makers topic; the announcement is stored locally but was not propagated")]
+    InsufficientPeers,
+    #[error("a bootstrap node joins no topic and cannot publish")]
+    BootstrapNode,
     #[error("publish failed: {0}")]
     Publish(String),
     #[error("signing failed: {0}")]

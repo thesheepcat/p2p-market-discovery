@@ -5,11 +5,8 @@ use std::net::{SocketAddr, TcpListener};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use offer_node::offer::model::{PriceLevel, SideBook};
-use offer_node::{Clock, Config, MakerBook, Multiaddr, NoSpamGuard, Node, NodeHandle, NodeOptions};
+use offer_node::{Clock, Config, MakerOnline, Multiaddr, NoSpamGuard, Node, NodeHandle, NodeOptions, SwapDirection};
 use tempfile::TempDir;
-
-pub const MARKET: &str = "KAS-BTC";
 
 pub fn init_tracing() {
     let _ = tracing_subscriber::fmt()
@@ -42,18 +39,17 @@ impl TestNode {
     }
 }
 
-pub fn clearnet_config(dir: &TempDir, port: u16, bootstrap: &[String], markets: &[&str]) -> Config {
+pub fn clearnet_config(dir: &TempDir, port: u16, bootstrap: &[String]) -> Config {
     let listen: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
     let mut config = Config::clearnet_for_tests(dir.path(), listen);
     config.bootstrap.peers = bootstrap.to_vec();
-    config.markets.subscribe = markets.iter().map(|s| s.to_string()).collect();
     config
 }
 
-pub async fn start_clearnet(bootstrap: &[String], markets: &[&str], clock: Arc<dyn Clock>) -> TestNode {
+pub async fn start_clearnet(bootstrap: &[String], clock: Arc<dyn Clock>) -> TestNode {
     let dir = tempfile::tempdir().unwrap();
     let port = free_port();
-    let config = clearnet_config(&dir, port, bootstrap, markets);
+    let config = clearnet_config(&dir, port, bootstrap);
     let (node, handle) = Node::start_with(config, NodeOptions { clock, spam_guard: Arc::new(NoSpamGuard) }).await.unwrap();
     let addr: Multiaddr = format!("/ip4/127.0.0.1/tcp/{port}").parse().unwrap();
     TestNode { node: Some(node), handle, addr, dir }
@@ -61,7 +57,7 @@ pub async fn start_clearnet(bootstrap: &[String], markets: &[&str], clock: Arc<d
 
 /// Starts `n` nodes; node 0 is the bootstrap node, node i also bootstraps from up to two random
 /// earlier nodes so the graph is connected quickly.
-pub async fn start_network(n: usize, markets: &[&str], clock: Arc<dyn Clock>) -> Vec<TestNode> {
+pub async fn start_network(n: usize, clock: Arc<dyn Clock>) -> Vec<TestNode> {
     use rand::seq::SliceRandom;
     let mut nodes: Vec<TestNode> = Vec::with_capacity(n);
     for i in 0..n {
@@ -72,7 +68,7 @@ pub async fn start_network(n: usize, markets: &[&str], clock: Arc<dyn Clock>) ->
             earlier.shuffle(&mut rand::thread_rng());
             boot.extend(earlier.into_iter().take(2));
         }
-        nodes.push(start_clearnet(&boot, markets, clock.clone()).await);
+        nodes.push(start_clearnet(&boot, clock.clone()).await);
     }
     nodes
 }
@@ -94,12 +90,11 @@ where
     }
 }
 
-/// Waits until every node has at least `min` mesh peers on `market`.
-pub async fn wait_for_mesh(nodes: &[TestNode], market: &str, min: usize, timeout: Duration) -> bool {
+/// Waits until every node has at least `min` mesh peers on the makers topic.
+pub async fn wait_for_mesh(nodes: &[TestNode], min: usize, timeout: Duration) -> bool {
     wait_for(timeout, || async {
         for n in nodes {
-            let s = n.handle.status().await.unwrap();
-            if !s.mesh.iter().any(|m| m.market == market && m.mesh_peers >= min) {
+            if n.handle.status().await.unwrap().mesh.mesh_peers < min {
                 return false;
             }
         }
@@ -108,28 +103,25 @@ pub async fn wait_for_mesh(nodes: &[TestNode], market: &str, min: usize, timeout
     .await
 }
 
-pub fn sample_book(market: &str, now_ms: u64, sequence: u64, ttl_ms: u64) -> MakerBook {
-    MakerBook {
+/// A `MakerOnline` serving KAS->BTC and BTC->KAS; the maker fields are filled when signing.
+pub fn sample_online(now_ms: u64, sequence: u64, ttl_ms: u64) -> MakerOnline {
+    MakerOnline {
         version: 1,
-        market: market.into(),
         created_at_ms: now_ms,
         expires_at_ms: now_ms + ttl_ms,
         sequence,
-        sides: vec![
-            SideBook { swap_type: "sat2kas".into(), levels: vec![PriceLevel { price: 101, min_amount: 10, max_amount: 500 }] },
-            SideBook { swap_type: "kas2sat".into(), levels: vec![PriceLevel { price: 99, min_amount: 10, max_amount: 500 }] },
-        ],
+        directions: vec![SwapDirection::new("KAS", "BTC"), SwapDirection::new("BTC", "KAS")],
         swap_endpoint: "swap.example.com".into(),
         ..Default::default()
     }
 }
 
-/// Number of nodes whose book for `market` contains a book with `sequence` from `maker_hex`.
-pub async fn holders(nodes: &[TestNode], market: &str, maker_hex: &str, sequence: u64) -> usize {
+/// Number of nodes that list `maker_hex` online with announcement `sequence`.
+pub async fn holders(nodes: &[TestNode], maker_hex: &str, sequence: u64) -> usize {
     let mut n = 0;
     for t in nodes {
-        let books = t.handle.offers(market).await.unwrap();
-        if books.iter().any(|b| b.key.maker.pubkey_hex() == maker_hex && b.book.sequence == sequence) {
+        let makers = t.handle.online_makers().await.unwrap();
+        if makers.iter().any(|m| m.maker.pubkey_hex() == maker_hex && m.online.sequence == sequence) {
             n += 1;
         }
     }

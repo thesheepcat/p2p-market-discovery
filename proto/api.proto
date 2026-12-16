@@ -1,19 +1,19 @@
 // Local daemon API of p2p-offers, served over gRPC on a Unix domain socket.
 //
-// Every request carries the cookie from `<data_dir>/.cookie` in the `authorization` metadata.
-// Clients sign books themselves and use PublishSigned, so maker keys never cross the socket.
+// Every request carries the cookie from `<data_dir>/.cookie` in the `authorization` metadata
+// (unless the daemon runs with `api.require_cookie = false`). Makers sign their announcements
+// themselves and use PublishSigned, so maker keys never cross the socket.
 
 syntax = "proto3";
-package offers.api.v1;
+package makers.api.v1;
 
-import "offer.proto";
+import "makers.proto";
 
-service OfferNode {
-  rpc Subscribe(MarketRequest) returns (Empty);
-  rpc Unsubscribe(MarketRequest) returns (Empty);
-  // A serialized offers.v1.Envelope (signed MakerBook or Cancel).
+service Node {
+  // A serialized makers.v1.Envelope (signed MakerOnline or MakerOffline).
   rpc PublishSigned(PublishSignedRequest) returns (Empty);
-  rpc Offers(OffersRequest) returns (OffersResponse);
+  // The makers currently online, as known to this node.
+  rpc OnlineMakers(OnlineMakersRequest) returns (OnlineMakersResponse);
   rpc Events(EventsRequest) returns (stream NodeEvent);
   rpc Status(Empty) returns (NodeStatus);
   rpc ContactAddresses(Empty) returns (ContactAddressesResponse);
@@ -24,52 +24,50 @@ service OfferNode {
 
 message Empty {}
 
-message MarketRequest {
-  string market = 1;
-}
-
 message PublishSignedRequest {
   bytes envelope = 1;
 }
 
-message OffersRequest {
-  string market = 1;
-  // Optional: only books that quote this swap type (e.g. "sat2kas").
-  string swap_type = 2;
+// Optional direction filter, taker's side. An empty field matches any asset:
+// {from_asset: "KAS"} lists every maker a taker can sell KAS to.
+message DirectionFilter {
+  string from_asset = 1;
+  string to_asset = 2;
 }
 
-message StoredBook {
-  offers.v1.MakerBook book = 1;
+message OnlineMakersRequest {
+  DirectionFilter filter = 1;
+}
+
+message OnlineMaker {
+  makers.v1.MakerOnline announcement = 1;
   // The signed envelope exactly as received.
   bytes envelope = 2;
   uint64 received_at_ms = 3;
-  // Lower-case hex of maker_pubkey (the satkas `pubkey`).
+  // Lower-case hex of announcement.maker_pubkey.
   string maker_pubkey_hex = 4;
-  // The book rendered as a satkas `server_ping` payload (JSON object), ready for
-  // `Orderbook.replace_maker(maker_pubkey_hex, payload["swap_endpoint"], payload)`.
-  string satkas_payload_json = 5;
 }
 
-message OffersResponse {
-  repeated StoredBook books = 1;
+message OnlineMakersResponse {
+  repeated OnlineMaker makers = 1;
 }
 
 message EventsRequest {
-  // Optional: only offer events of this market (connectivity events are always sent).
-  string market = 1;
+  // Optional: only maker_online / maker_updated events of makers serving a matching direction.
+  // maker_offline and connectivity events are always sent.
+  DirectionFilter filter = 1;
 }
 
-message BookRemoved {
+message MakerWentOffline {
   enum Reason {
     REASON_UNSPECIFIED = 0;
-    EXPIRED = 1;
-    CANCELLED = 2;
-    EVICTED = 3;    // pushed out of the node's full book by a newer one
+    ANNOUNCED = 1;  // the maker published MakerOffline
+    EXPIRED = 2;    // no refresh before expires_at_ms
+    EVICTED = 3;    // pushed out of the node's full list by a newer announcement
   }
-  offers.v1.KeyType key_type = 1;
+  makers.v1.KeyType key_type = 1;
   string maker_pubkey_hex = 2;
-  string market = 3;
-  Reason reason = 4;
+  Reason reason = 3;
 }
 
 message PeerEvent {
@@ -83,20 +81,19 @@ message BelowMinPeers {
 }
 
 message PublishFailed {
-  string market = 1;
-  string reason = 2;
+  string reason = 1;
 }
 
-// The client fell behind and missed this many events; it should re-read Offers.
+// The client fell behind and missed this many events; it should re-read OnlineMakers.
 message Lagged {
   uint64 missed = 1;
 }
 
 message NodeEvent {
   oneof kind {
-    StoredBook book_added = 1;
-    StoredBook book_updated = 2;
-    BookRemoved book_removed = 3;
+    OnlineMaker maker_online = 1;      // a maker not listed before came online
+    OnlineMaker maker_updated = 2;     // a listed maker refreshed its announcement
+    MakerWentOffline maker_offline = 3;
     PeerEvent peer_connected = 4;
     PeerEvent peer_disconnected = 5;
     BelowMinPeers below_min_peers = 6;
@@ -106,9 +103,8 @@ message NodeEvent {
 }
 
 message MeshInfo {
-  string market = 1;
-  uint32 mesh_peers = 2;
-  uint32 topic_peers = 3;
+  uint32 mesh_peers = 1;
+  uint32 topic_peers = 2;
 }
 
 message PeerInfo {
@@ -118,11 +114,6 @@ message PeerInfo {
   double score = 4;
 }
 
-message MarketSize {
-  string market = 1;
-  uint64 books = 2;
-}
-
 message NodeStatus {
   string peer_id = 1;
   string network_mode = 2;
@@ -130,15 +121,14 @@ message NodeStatus {
   uint32 outbound_peers = 4;
   repeated string listen_addresses = 5;
   repeated string external_addresses = 6;
-  repeated string subscriptions = 7;
-  repeated MeshInfo mesh = 8;
-  uint64 book_entries = 9;
-  repeated MarketSize book_per_market = 10;
-  uint32 known_peers = 11;
-  uint32 routing_table_peers = 12;
-  repeated PeerInfo peers = 13;
-  // Running as a dedicated bootstrap node (no markets, short sessions).
-  bool bootstrap_node = 14;
+  // GossipSub mesh of the makers topic.
+  MeshInfo mesh = 7;
+  uint64 online_makers = 8;
+  uint32 known_peers = 9;
+  uint32 routing_table_peers = 10;
+  repeated PeerInfo peers = 11;
+  // Running as a dedicated bootstrap node (no topic, short sessions).
+  bool bootstrap_node = 12;
 }
 
 message ContactAddressesResponse {

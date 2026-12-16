@@ -10,7 +10,7 @@ use std::pin::Pin;
 
 use futures::{Stream, StreamExt};
 use hyper_util::rt::TokioIo;
-use offer_node::{NodeError, NodeEvent, NodeHandle, OfferEvent, RemovalReason, StoredBook};
+use offer_node::{MakerEvent, NodeError, NodeEvent, NodeHandle, RemovalReason, StoredMaker};
 use tokio::net::{UnixListener, UnixStream};
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 use tokio_stream::wrappers::{BroadcastStream, UnixListenerStream};
@@ -22,14 +22,14 @@ use tonic::{Request, Response, Status};
 
 pub mod jsonrpc;
 
-/// Generated API types (package `offers.api.v1`).
+/// Generated API types (package `makers.api.v1`).
 pub mod pb {
     #![allow(clippy::all)]
-    tonic::include_proto!("offers.api.v1");
+    tonic::include_proto!("makers.api.v1");
 }
 
-use pb::offer_node_client::OfferNodeClient;
-use pb::offer_node_server::{OfferNode, OfferNodeServer};
+use pb::node_client::NodeClient;
+use pb::node_server::{Node as NodeService, NodeServer};
 
 /// Metadata key carrying the cookie.
 pub const AUTH_HEADER: &str = "authorization";
@@ -89,7 +89,7 @@ impl Interceptor for CookieAuth {
     }
 }
 
-pub type Client = OfferNodeClient<InterceptedService<Channel, CookieAuth>>;
+pub type Client = NodeClient<InterceptedService<Channel, CookieAuth>>;
 
 /// Connects to a daemon socket, authenticating with `cookie`.
 pub async fn connect(socket: &Path, cookie: &str) -> Result<Client, Box<dyn std::error::Error + Send + Sync>> {
@@ -102,7 +102,7 @@ pub async fn connect(socket: &Path, cookie: &str) -> Result<Client, Box<dyn std:
         }))
         .await?;
     let value = MetadataValue::try_from(cookie)?;
-    Ok(OfferNodeClient::with_interceptor(channel, CookieAuth { value }))
+    Ok(NodeClient::with_interceptor(channel, CookieAuth { value }))
 }
 
 /// Serves the API on `socket` until `shutdown` resolves. The socket is created with `0600`
@@ -122,7 +122,7 @@ pub async fn serve(
         std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))?;
     }
     tracing::info!(socket = %socket.display(), "API listening");
-    let service = OfferNodeServer::with_interceptor(Api { handle }, CookieCheck { cookie });
+    let service = NodeServer::with_interceptor(Api { handle }, CookieCheck { cookie });
     // Graceful shutdown waits for open connections (e.g. a client following Events), so after
     // the signal the server gets SHUTDOWN_GRACE to finish before it is dropped.
     let (signalled_tx, signalled_rx) = tokio::sync::oneshot::channel::<()>();
@@ -183,41 +183,43 @@ impl Api {
 
 fn to_status(e: NodeError) -> Status {
     match e {
-        NodeError::Validation(_) | NodeError::InvalidMarket(_) => Status::invalid_argument(e.to_string()),
-        NodeError::InsufficientPeers(_) => Status::failed_precondition(e.to_string()),
+        NodeError::Validation(_) => Status::invalid_argument(e.to_string()),
+        NodeError::InsufficientPeers | NodeError::BootstrapNode => Status::failed_precondition(e.to_string()),
         NodeError::Shutdown => Status::unavailable(e.to_string()),
         other => Status::internal(other.to_string()),
     }
 }
 
-pub fn stored_book_to_pb(b: &StoredBook) -> pb::StoredBook {
-    pb::StoredBook {
-        book: Some(b.book.clone()),
-        envelope: b.envelope.clone(),
-        received_at_ms: b.received_at_ms,
-        maker_pubkey_hex: b.key.maker.pubkey_hex(),
-        satkas_payload_json: b.to_satkas_payload().to_string(),
+pub fn online_maker_to_pb(m: &StoredMaker) -> pb::OnlineMaker {
+    pb::OnlineMaker {
+        announcement: Some(m.online.clone()),
+        envelope: m.envelope.clone(),
+        received_at_ms: m.received_at_ms,
+        maker_pubkey_hex: m.maker.pubkey_hex(),
     }
 }
 
-/// Maps a node event to the API; `None` filters it out.
-pub fn event_to_pb(event: &NodeEvent, market_filter: &str) -> Option<pb::NodeEvent> {
+fn filter_parts(f: &Option<pb::DirectionFilter>) -> (String, String) {
+    f.as_ref().map(|f| (f.from_asset.clone(), f.to_asset.clone())).unwrap_or_default()
+}
+
+/// Maps a node event to the API; `None` filters it out. The direction filter (`from`, `to`,
+/// empty = any) applies to `maker_online` and `maker_updated` only.
+pub fn event_to_pb(event: &NodeEvent, from: &str, to: &str) -> Option<pb::NodeEvent> {
     use pb::node_event::Kind;
-    let wanted = |m: &str| market_filter.is_empty() || market_filter == m;
     let kind = match event {
-        NodeEvent::Offer(OfferEvent::Added(b)) if wanted(&b.key.market) => Kind::BookAdded(stored_book_to_pb(b)),
-        NodeEvent::Offer(OfferEvent::Updated(b)) if wanted(&b.key.market) => Kind::BookUpdated(stored_book_to_pb(b)),
-        NodeEvent::Offer(OfferEvent::Removed { key, reason }) if wanted(&key.market) => Kind::BookRemoved(pb::BookRemoved {
-            key_type: key.maker.key_type as i32,
-            maker_pubkey_hex: key.maker.pubkey_hex(),
-            market: key.market.clone(),
+        NodeEvent::Maker(MakerEvent::Online(m)) if m.matches(from, to) => Kind::MakerOnline(online_maker_to_pb(m)),
+        NodeEvent::Maker(MakerEvent::Updated(m)) if m.matches(from, to) => Kind::MakerUpdated(online_maker_to_pb(m)),
+        NodeEvent::Maker(MakerEvent::Offline { maker, reason }) => Kind::MakerOffline(pb::MakerWentOffline {
+            key_type: maker.key_type as i32,
+            maker_pubkey_hex: maker.pubkey_hex(),
             reason: match reason {
-                RemovalReason::Expired => pb::book_removed::Reason::Expired as i32,
-                RemovalReason::Cancelled => pb::book_removed::Reason::Cancelled as i32,
-                RemovalReason::Evicted => pb::book_removed::Reason::Evicted as i32,
+                RemovalReason::Announced => pb::maker_went_offline::Reason::Announced as i32,
+                RemovalReason::Expired => pb::maker_went_offline::Reason::Expired as i32,
+                RemovalReason::Evicted => pb::maker_went_offline::Reason::Evicted as i32,
             },
         }),
-        NodeEvent::Offer(_) => return None,
+        NodeEvent::Maker(_) => return None,
         NodeEvent::PeerConnected { peer, outbound } => {
             Kind::PeerConnected(pb::PeerEvent { peer_id: peer.to_string(), outbound: *outbound })
         }
@@ -227,9 +229,7 @@ pub fn event_to_pb(event: &NodeEvent, market_filter: &str) -> Option<pb::NodeEve
         NodeEvent::BelowMinPeers { connected, min_peers } => {
             Kind::BelowMinPeers(pb::BelowMinPeers { connected: *connected as u32, min_peers: *min_peers as u32 })
         }
-        NodeEvent::PublishFailed { market, reason } => {
-            Kind::PublishFailed(pb::PublishFailed { market: market.clone(), reason: reason.clone() })
-        }
+        NodeEvent::PublishFailed { reason } => Kind::PublishFailed(pb::PublishFailed { reason: reason.clone() }),
     };
     Some(pb::NodeEvent { kind: Some(kind) })
 }
@@ -237,40 +237,26 @@ pub fn event_to_pb(event: &NodeEvent, market_filter: &str) -> Option<pb::NodeEve
 type EventStream = Pin<Box<dyn Stream<Item = Result<pb::NodeEvent, Status>> + Send + 'static>>;
 
 #[tonic::async_trait]
-impl OfferNode for Api {
-    async fn subscribe(&self, req: Request<pb::MarketRequest>) -> Result<Response<pb::Empty>, Status> {
-        self.handle.subscribe(&req.into_inner().market).await.map_err(to_status)?;
-        Ok(Response::new(pb::Empty {}))
-    }
-
-    async fn unsubscribe(&self, req: Request<pb::MarketRequest>) -> Result<Response<pb::Empty>, Status> {
-        self.handle.unsubscribe(&req.into_inner().market).await.map_err(to_status)?;
-        Ok(Response::new(pb::Empty {}))
-    }
-
+impl NodeService for Api {
     async fn publish_signed(&self, req: Request<pb::PublishSignedRequest>) -> Result<Response<pb::Empty>, Status> {
         self.handle.publish_signed(req.into_inner().envelope).await.map_err(to_status)?;
         Ok(Response::new(pb::Empty {}))
     }
 
-    async fn offers(&self, req: Request<pb::OffersRequest>) -> Result<Response<pb::OffersResponse>, Status> {
-        let req = req.into_inner();
-        let books = self.handle.offers(&req.market).await.map_err(to_status)?;
-        let books = books
-            .iter()
-            .filter(|b| req.swap_type.is_empty() || b.side(&req.swap_type).is_some())
-            .map(stored_book_to_pb)
-            .collect();
-        Ok(Response::new(pb::OffersResponse { books }))
+    async fn online_makers(&self, req: Request<pb::OnlineMakersRequest>) -> Result<Response<pb::OnlineMakersResponse>, Status> {
+        let (from, to) = filter_parts(&req.into_inner().filter);
+        let makers = self.handle.online_makers().await.map_err(to_status)?;
+        let makers = makers.iter().filter(|m| m.matches(&from, &to)).map(online_maker_to_pb).collect();
+        Ok(Response::new(pb::OnlineMakersResponse { makers }))
     }
 
     type EventsStream = EventStream;
 
     async fn events(&self, req: Request<pb::EventsRequest>) -> Result<Response<Self::EventsStream>, Status> {
-        let market = req.into_inner().market;
+        let (from, to) = filter_parts(&req.into_inner().filter);
         let stream = BroadcastStream::new(self.handle.events()).filter_map(move |item| {
             let out = match item {
-                Ok(event) => event_to_pb(&event, &market).map(Ok),
+                Ok(event) => event_to_pb(&event, &from, &to).map(Ok),
                 Err(BroadcastStreamRecvError::Lagged(missed)) => {
                     Some(Ok(pb::NodeEvent { kind: Some(pb::node_event::Kind::Lagged(pb::Lagged { missed })) }))
                 }
@@ -290,22 +276,8 @@ impl OfferNode for Api {
             outbound_peers: s.outbound_peers as u32,
             listen_addresses: s.listen_addresses.iter().map(|a| a.to_string()).collect(),
             external_addresses: s.external_addresses.iter().map(|a| a.to_string()).collect(),
-            subscriptions: s.subscriptions,
-            mesh: s
-                .mesh
-                .iter()
-                .map(|m| pb::MeshInfo {
-                    market: m.market.clone(),
-                    mesh_peers: m.mesh_peers as u32,
-                    topic_peers: m.topic_peers as u32,
-                })
-                .collect(),
-            book_entries: s.book_entries as u64,
-            book_per_market: s
-                .book_per_market
-                .iter()
-                .map(|(m, n)| pb::MarketSize { market: m.clone(), books: *n as u64 })
-                .collect(),
+            mesh: Some(pb::MeshInfo { mesh_peers: s.mesh.mesh_peers as u32, topic_peers: s.mesh.topic_peers as u32 }),
+            online_makers: s.online_makers as u64,
             known_peers: s.known_peers as u32,
             routing_table_peers: s.routing_table_peers as u32,
             peers: s

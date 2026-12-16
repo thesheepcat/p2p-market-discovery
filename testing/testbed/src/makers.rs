@@ -1,17 +1,22 @@
-//! Simulated makers: satkas-shaped books (the `server_ping` sides), signed with fresh Ed25519 or
-//! secp256k1 Schnorr keys, and a fleet that refreshes them periodically through random nodes.
+//! Simulated makers: "I'm ONLINE" announcements (a random set of swap directions and a swap
+//! endpoint), signed with fresh Ed25519 or secp256k1 Schnorr keys, and a fleet that refreshes
+//! them periodically through random nodes.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use offer_node::{Cancel, KeyType, MakerBook, MakerSigningKey, PriceLevel, SideBook};
+use offer_node::{KeyType, MakerOffline, MakerOnline, MakerSigningKey, SwapDirection};
 use rand::Rng;
 use rand::seq::SliceRandom;
 use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 
 use crate::cluster::Cluster;
+
+/// Swap directions (taker's side) the simulated makers pick from.
+const DIRECTIONS: [(&str, &str); 6] =
+    [("KAS", "BTC"), ("BTC", "KAS"), ("KAS", "LN"), ("LN", "KAS"), ("BTC", "LN"), ("LN", "BTC")];
 
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
@@ -21,66 +26,44 @@ pub struct SimMaker {
     pub key: MakerSigningKey,
     pub hex: String,
     pub sequence: u64,
-    /// Mid price in satoshi per KAS (the unit satkas quotes in), random-walked per refresh.
-    mid: f64,
     endpoint: String,
 }
 
 impl SimMaker {
-    /// A new maker; even ids get secp256k1 Schnorr keys (satkas node keys), odd ids Ed25519.
+    /// A new maker; even ids get secp256k1 Schnorr keys, odd ids Ed25519.
     pub fn new(id: usize) -> Self {
         let key_type = if id.is_multiple_of(2) { KeyType::Secp256k1Schnorr } else { KeyType::Ed25519 };
         let key = MakerSigningKey::generate(key_type);
         let hex = key.maker_id().pubkey_hex();
-        let mid = rand::thread_rng().gen_range(800.0..1200.0);
-        Self { key, hex, sequence: 0, mid, endpoint: format!("http://maker-{id}.testbed.local:8080") }
+        Self { key, hex, sequence: 0, endpoint: format!("http://maker-{id}.testbed.local:8080") }
     }
 
-    /// The next book: a fresh timestamp, a higher sequence and slightly moved prices.
-    pub fn next_book(&mut self, market: &str, ttl_ms: u64) -> MakerBook {
+    /// The next announcement: a fresh timestamp, a higher sequence and 1-4 random directions.
+    pub fn next_online(&mut self, ttl_ms: u64) -> MakerOnline {
         let mut rng = rand::thread_rng();
         self.sequence += 1;
-        self.mid *= 1.0 + rng.gen_range(-0.002..0.002);
         let now = now_ms();
-        let level = |price: f64, rng: &mut rand::rngs::ThreadRng| {
-            let min = rng.gen_range(1_000..10_000u64);
-            PriceLevel { price: price.round().max(1.0) as u64, min_amount: min, max_amount: min * rng.gen_range(10..100u64) }
-        };
-        let side = |swap_type: &str, factor: f64, rng: &mut rand::rngs::ThreadRng| SideBook {
-            swap_type: swap_type.into(),
-            levels: (0..rng.gen_range(1..=3)).map(|i| level(self.mid * (factor + 0.003 * i as f64), rng)).collect(),
-        };
-        let mut sides = vec![side("sat2kas", 1.01, &mut rng), side("kas2sat", 0.99, &mut rng)];
-        if rng.gen_bool(0.5) {
-            sides.push(side("btc2kas", 1.012, &mut rng));
-            sides.push(side("kas2btc", 0.988, &mut rng));
-        }
-        MakerBook {
+        let n = rng.gen_range(1..=4);
+        let directions = DIRECTIONS.choose_multiple(&mut rng, n).map(|(f, t)| SwapDirection::new(f, t)).collect();
+        MakerOnline {
             version: 1,
-            market: market.into(),
             created_at_ms: now,
             expires_at_ms: now + ttl_ms,
             sequence: self.sequence,
-            sides,
+            directions,
             swap_endpoint: self.endpoint.clone(),
             ..Default::default()
         }
     }
 
-    pub fn signed_book(&mut self, market: &str, ttl_ms: u64) -> Vec<u8> {
-        let book = self.next_book(market, ttl_ms);
-        self.key.sign_book(book)
+    pub fn signed_online(&mut self, ttl_ms: u64) -> Vec<u8> {
+        let online = self.next_online(ttl_ms);
+        self.key.sign_online(online)
     }
 
-    pub fn signed_cancel(&mut self, market: &str) -> Vec<u8> {
+    pub fn signed_offline(&mut self) -> Vec<u8> {
         self.sequence += 1;
-        self.key.sign_cancel(Cancel {
-            version: 1,
-            market: market.into(),
-            created_at_ms: now_ms(),
-            sequence: self.sequence,
-            ..Default::default()
-        })
+        self.key.sign_offline(MakerOffline { version: 1, created_at_ms: now_ms(), sequence: self.sequence, ..Default::default() })
     }
 }
 
@@ -119,7 +102,6 @@ impl Fleet {
         let stats = Arc::new(FleetStats::default());
         let (cluster, origins, stats2) = (cluster.clone(), origins.clone(), stats.clone());
         let task = tokio::spawn(async move {
-            let market = cluster.tb.market.clone();
             let start = tokio::time::Instant::now();
             let n = makers.len().max(1);
             // Due times: maker i first at i/n of the spread, then every `refresh`.
@@ -134,7 +116,7 @@ impl Fleet {
                     }
                     due[i] += cfg.refresh;
                     let Some(origin) = pick_origin(&origins) else { continue };
-                    let envelope = m.signed_book(&market, cfg.ttl.as_millis() as u64);
+                    let envelope = m.signed_online(cfg.ttl.as_millis() as u64);
                     let (cluster, stats, permit) = (cluster.clone(), stats2.clone(), limit.clone().acquire_owned().await);
                     tokio::spawn(async move {
                         let _permit = permit;

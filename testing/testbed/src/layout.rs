@@ -50,7 +50,6 @@ pub struct Testbed {
     /// Compose project name (Docker backend).
     pub project: String,
     pub image: String,
-    pub market: String,
     pub netem: NetemProfile,
     pub min_peers: usize,
     pub min_outbound: usize,
@@ -97,12 +96,12 @@ impl Testbed {
         self.nodes.iter().filter(|n| !n.late)
     }
 
-    /// Whether `node` runs as a dedicated bootstrap node (joins no market).
+    /// Whether `node` runs as a dedicated bootstrap node (joins no topic).
     pub fn is_seed(&self, node: &NodeSpec) -> bool {
         self.bootstrap_mode && node.core
     }
 
-    /// Regular nodes that join the market: the ones scenarios measure.
+    /// Regular nodes that join the makers topic: the ones scenarios measure.
     pub fn members(&self) -> impl Iterator<Item = &NodeSpec> {
         self.regular().filter(|n| !self.is_seed(n))
     }
@@ -126,7 +125,6 @@ pub struct GenerateOptions {
     pub nodes: usize,
     pub core: usize,
     pub late: usize,
-    pub market: String,
     pub netem: NetemProfile,
     pub min_peers: usize,
     pub min_outbound: usize,
@@ -169,7 +167,6 @@ pub fn generate(o: &GenerateOptions) -> Result<Testbed> {
     if o.min_outbound > o.min_peers {
         bail!("--min-outbound must not exceed --min-peers");
     }
-    offer_node::offer::model::validate_market(&o.market).map_err(|e| anyhow::anyhow!("{e}"))?;
     if o.backend == BackendKind::Native && o.netem != NetemProfile::Off {
         bail!("latency emulation (--netem) needs the docker backend: it shapes each container's interface");
     }
@@ -209,7 +206,6 @@ pub fn generate(o: &GenerateOptions) -> Result<Testbed> {
         backend: o.backend,
         project,
         image: o.image.clone(),
-        market: o.market.clone(),
         netem: o.netem,
         min_peers: o.min_peers,
         min_outbound: o.min_outbound,
@@ -276,11 +272,6 @@ fn node_config(tb: &Testbed, node: &NodeSpec, log_level: &str) -> String {
         "[connections]\nmin_peers = {}\nmin_outbound = {}\nrotation_interval_secs = {}\n",
         tb.min_peers, tb.min_outbound, tb.rotation_interval_secs
     );
-    if seed {
-        let _ = writeln!(s, "[markets]\nsubscribe = []\n");
-    } else {
-        let _ = writeln!(s, "[markets]\nsubscribe = [\"{}\"]\n", tb.market);
-    }
     // Metrics are read through the API (Metrics RPC); the HTTP endpoint stays off.
     let _ = writeln!(s, "[metrics]\nenabled = false\n");
     let _ = writeln!(s, "[log]\nlevel = \"{log_level}\"");

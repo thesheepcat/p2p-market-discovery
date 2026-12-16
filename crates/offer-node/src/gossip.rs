@@ -11,8 +11,8 @@ use libp2p::gossipsub::{
 };
 use sha2::{Digest, Sha256};
 
+use crate::maker::model::{MAX_ENVELOPE_BYTES, TOPIC};
 use crate::mode::NetworkMode;
-use crate::offer::model::{MAX_ENVELOPE_BYTES, topic_for_market};
 
 /// GossipSub frame limit: one envelope plus RPC framing and control messages.
 pub const MAX_TRANSMIT_SIZE: usize = 2 * MAX_ENVELOPE_BYTES;
@@ -29,8 +29,9 @@ pub fn message_id(data: &[u8]) -> MessageId {
     MessageId::from(&Sha256::digest(data)[..20])
 }
 
-pub fn topic(market: &str) -> IdentTopic {
-    IdentTopic::new(topic_for_market(market))
+/// The makers topic, `makers-online/v1`.
+pub fn topic() -> IdentTopic {
+    IdentTopic::new(TOPIC)
 }
 
 /// Builds the GossipSub behaviour with scoring for `mode`.
@@ -82,7 +83,7 @@ pub fn peer_score_params(mode: NetworkMode) -> PeerScoreParams {
     p
 }
 
-/// Per-topic parameters (applied to every market topic the node joins).
+/// Parameters of the makers topic.
 ///
 /// - P1 time in mesh, P2 first deliveries: small positive weights.
 /// - P3/P3b mesh delivery penalties: off until real (Tor) delivery timings are measured.
@@ -112,7 +113,7 @@ mod tests {
     fn builds_in_both_modes() {
         for mode in [NetworkMode::Tor, NetworkMode::Clearnet] {
             let mut b = build(mode).unwrap();
-            b.set_topic_params(topic("KAS-BTC"), topic_score_params()).unwrap();
+            b.set_topic_params(topic(), topic_score_params()).unwrap();
         }
         assert!(topic_score_params().validate().is_ok());
     }

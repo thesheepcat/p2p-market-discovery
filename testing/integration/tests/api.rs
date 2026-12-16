@@ -1,5 +1,6 @@
-//! Daemon API over a Unix socket: cookie authentication, publishing an externally signed book
-//! (signed the way a Python/coincurve client signs), reading the book and the event stream.
+//! Daemon API over a Unix socket: cookie authentication, publishing an externally signed
+//! `MakerOnline` (signed the way a Python/coincurve client signs), reading the list of online
+//! makers and the event stream.
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -14,12 +15,10 @@ async fn daemon_api_roundtrip() {
     let dir_b = tempfile::tempdir().unwrap();
     let port_a = free_port();
     let listen_a: SocketAddr = format!("127.0.0.1:{port_a}").parse().unwrap();
-    let mut cfg_a = Config::clearnet_for_tests(dir_a.path(), listen_a);
-    cfg_a.markets.subscribe = vec!["KAS-BTC".into()];
+    let cfg_a = Config::clearnet_for_tests(dir_a.path(), listen_a);
     let (node_a, handle_a) = Node::start(cfg_a.clone()).await.unwrap();
 
     let mut cfg_b = Config::clearnet_for_tests(dir_b.path(), format!("127.0.0.1:{}", free_port()).parse().unwrap());
-    cfg_b.markets.subscribe = vec!["KAS-BTC".into()];
     cfg_b.bootstrap.peers = vec![format!("/ip4/127.0.0.1/tcp/{port_a}/p2p/{}", handle_a.peer_id())];
     let (node_b, handle_b) = Node::start(cfg_b).await.unwrap();
 
@@ -60,7 +59,7 @@ async fn daemon_api_roundtrip() {
     let mut meshed = false;
     for _ in 0..200 {
         let s = client.status(pb::Empty {}).await.unwrap().into_inner();
-        if s.mesh.iter().any(|m| m.market == "KAS-BTC" && m.mesh_peers >= 1) {
+        if s.mesh.is_some_and(|m| m.mesh_peers >= 1) {
             meshed = true;
             break;
         }
@@ -68,33 +67,37 @@ async fn daemon_api_roundtrip() {
     }
     assert!(meshed);
 
-    let mut events = client.events(pb::EventsRequest { market: "KAS-BTC".into() }).await.unwrap().into_inner();
+    let mut events = client.events(pb::EventsRequest { filter: None }).await.unwrap().into_inner();
     let now = handle_b.now_ms();
     let (envelope, maker_hex) = sign_like_python(&[0x21; 32], now);
     client.publish_signed(pb::PublishSignedRequest { envelope }).await.unwrap();
 
-    // The event stream reports the new book with its satkas payload.
+    // The event stream reports the maker coming online, with its announcement.
     let added = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let ev = events.message().await.unwrap().unwrap();
-            if let Some(pb::node_event::Kind::BookAdded(b)) = ev.kind {
-                return b;
+            if let Some(pb::node_event::Kind::MakerOnline(m)) = ev.kind {
+                return m;
             }
         }
     })
     .await
     .unwrap();
     assert_eq!(added.maker_pubkey_hex, maker_hex);
-    let payload: serde_json::Value = serde_json::from_str(&added.satkas_payload_json).unwrap();
-    assert_eq!(payload["sat2kas"][0]["price"], 101);
-    assert_eq!(payload["swap_endpoint"], "swap.example.com");
+    let announcement = added.announcement.unwrap();
+    assert_eq!(announcement.swap_endpoint, "swap.example.com");
+    let directions: Vec<String> = announcement.directions.iter().map(|d| d.to_string()).collect();
+    assert_eq!(directions, ["KAS->BTC", "LN->KAS"]);
 
-    // Offers with and without a swap-type filter.
-    let all = client.offers(pb::OffersRequest { market: "KAS-BTC".into(), swap_type: String::new() }).await.unwrap().into_inner();
-    assert_eq!(all.books.len(), 1);
-    let none =
-        client.offers(pb::OffersRequest { market: "KAS-BTC".into(), swap_type: "kas2btc".into() }).await.unwrap().into_inner();
-    assert!(none.books.is_empty());
+    // Online makers with and without a direction filter (taker's side).
+    let filter = |from: &str, to: &str| pb::OnlineMakersRequest {
+        filter: Some(pb::DirectionFilter { from_asset: from.into(), to_asset: to.into() }),
+    };
+    let all = client.online_makers(pb::OnlineMakersRequest { filter: None }).await.unwrap().into_inner();
+    assert_eq!(all.makers.len(), 1);
+    assert_eq!(client.online_makers(filter("LN", "")).await.unwrap().into_inner().makers.len(), 1);
+    assert_eq!(client.online_makers(filter("KAS", "BTC")).await.unwrap().into_inner().makers.len(), 1);
+    assert!(client.online_makers(filter("BTC", "KAS")).await.unwrap().into_inner().makers.is_empty());
 
     // Metrics over the API: node counters, libp2p bandwidth and process memory.
     let m = client.metrics(pb::Empty {}).await.unwrap().into_inner().openmetrics;
@@ -105,7 +108,7 @@ async fn daemon_api_roundtrip() {
     // The other node received it through the network.
     let mut on_b = false;
     for _ in 0..100 {
-        if !handle_b.offers("KAS-BTC").await.unwrap().is_empty() {
+        if !handle_b.online_makers().await.unwrap().is_empty() {
             on_b = true;
             break;
         }
@@ -115,8 +118,6 @@ async fn daemon_api_roundtrip() {
 
     // Invalid input maps to InvalidArgument.
     let err = client.publish_signed(pb::PublishSignedRequest { envelope: vec![1, 2, 3] }).await.unwrap_err();
-    assert_eq!(err.code(), tonic::Code::InvalidArgument);
-    let err = client.subscribe(pb::MarketRequest { market: "bad".into() }).await.unwrap_err();
     assert_eq!(err.code(), tonic::Code::InvalidArgument);
 
     // Clients are still connected (one follows Events): shutdown must still finish, after the

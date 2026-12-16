@@ -1,8 +1,9 @@
 # Local testbed
 
-Run 10 to 100+ offer nodes on one PC over clearnet. Then measure how well and how fast offers propagate, expire and get
-cancelled, how a new taker catches up, how the network behaves under load and churn, and how it handles a peer sending
-invalid messages.
+Run 10 to 100+ nodes on one PC over clearnet. Then measure how well and how fast maker announcements ("I'm ONLINE")
+propagate, expire and get withdrawn ("I'm OFFLINE"), how a new taker catches up, how the network behaves under load and
+churn, and how it handles a peer sending invalid messages. Simulated makers announce 1 to 4 random swap directions
+(KAS, BTC, LN).
 
 Everything is driven by the `offer-testbed` tool, which has two backends:
 
@@ -75,7 +76,6 @@ Every command works on `testing/testbed/runs/current` unless given `--dir <testb
 | `--min-peers`, `--min-outbound` | 8, 4 | Written to every node config |
 | `--bootstrap-mode` | off | Run the core nodes as dedicated bootstrap nodes (`bootstrap_node = true`); scenarios then measure only the other nodes |
 | `--rotation-interval-secs` | 2700 | Outbound peer rotation period of every node (0 = off). Use 60 to see rotation in a short run |
-| `--market` | `KAS-BTC` | The market every node subscribes to (the satkas market) |
 | `--log-level` | `info` | Node log level (`docker logs`, or `nodes/<node>/node.log` natively) |
 | `--out DIR`, `--force` | | Where to write; replace an existing testbed |
 
@@ -108,22 +108,22 @@ to `testing/testbed/runs/<name>/results/`. The exit code is 2 when a check fails
 
 | Scenario | What it does | Checks (clearnet / Tor-like) |
 | --- | --- | --- |
-| `propagation` | Probe offers from fresh makers through random nodes; time until each node has it | 100 % coverage; per-node p95 ≤ 3 s / 15 s |
-| `expiry` | Books with a short lifetime, never refreshed | removed everywhere ≤ 5 s after `expires_at` |
-| `cancel` | Publish, cancel through another node, then replay the old signed book | removed everywhere, p95 ≤ 3 s / 15 s; replay refused and not re-added |
-| `fresh-taker` | Starts a late node (data wiped) while 200 makers refresh every 60 s | full book ≤ 90 s (no snapshot protocol) |
-| `load` | 1,000 makers refreshing every 60 s, plus probes | peak RSS < 200 MB and average bandwidth < 150 KB/s on the worst node; every node holds every maker; probe p95 |
-| `churn` | 200 makers running; kills (or stops) 20 % of non-core nodes, restarts them | ≥ 99 % probe coverage of live nodes before, during and after; restarted nodes get the full book back within refresh + 30 s |
+| `propagation` | Probe `MakerOnline` announcements from fresh makers through random nodes; time until each node lists the maker | 100 % coverage; per-node p95 ≤ 3 s / 15 s |
+| `expiry` | Makers announcing once with a short lifetime, never refreshing | removed everywhere ≤ 5 s after `expires_at` |
+| `offline` | Makers come online, announce `MakerOffline` through another node, then the old `MakerOnline` is replayed | removed everywhere, p95 ≤ 3 s / 15 s; replay refused and not re-added |
+| `fresh-taker` | Starts a late node (data wiped) while 200 makers re-announce every 60 s | every maker listed ≤ 90 s (no snapshot protocol) |
+| `load` | 1,000 makers re-announcing every 60 s, plus probes | peak RSS < 200 MB and average bandwidth < 150 KB/s on the worst node; every node lists every maker; probe p95 |
+| `churn` | 200 makers running; kills (or stops) 20 % of non-core nodes, restarts them | ≥ 99 % probe coverage of live nodes before, during and after; restarted nodes list every maker again within refresh + 30 s |
 | `rotation` | Samples every node's outbound peers while probes run (needs `--rotation-interval-secs` at `generate`) | every node completes a rotation (for runs of at least 2.5 intervals); ≤ 1 % of samples below `min_outbound`; probe coverage and p95 unaffected |
 | `join` | Stops 20 % of the nodes (or `--joiners N`), wipes their saved peers and starts them all at once, so they know only the bootstrap list | all joiners meshed within 30 s / 120 s; no connection refused by the bootstrap-list nodes (also reports their peak and settled inbound connections) |
-| `adversary` | A raw GossipSub peer sends invalid offers to 3 nodes (bad signature, wrong market, undecodable, random bytes) | targets reject; non-targets never see one (not forwarded); attacker disconnected; nothing stored; honest traffic unaffected |
+| `adversary` | A raw GossipSub peer sends invalid announcements to 3 nodes (bad signature, no swap directions, undecodable, random bytes) | targets reject; non-targets never see one (not forwarded); attacker disconnected; nothing stored; honest traffic unaffected |
 
 `offer-testbed suite [--quick]` runs all of them in that order (`rotation` only when the testbed was generated with a
 60–120 s rotation interval) (about 25 minutes, or 10 with `--quick`) and writes a
 summary.
 
 How the measurements work:
-- **Latencies** are timed on the tool's clock, from the publish call to the moment each node reports the book on its
+- **Latencies** are timed on the tool's clock, from the publish call to the moment each node reports the maker on its
   `Events` stream, so they include a few milliseconds of API overhead.
 - **Bandwidth** is libp2p transport traffic of every protocol, from each node's `libp2p_bandwidth_bytes_total` counters.
 - **Memory** is each node's `process_resident_memory_bytes` (Linux `VmRSS`).
@@ -135,8 +135,8 @@ Both come from each node's metrics, read through the `Metrics` API call.
 `offer-testbed up --monitoring` (Docker) also starts:
 - the exporter, which merges every node's metrics with a `node` label;
 - Prometheus on <http://127.0.0.1:9090>;
-- Grafana on <http://127.0.0.1:3000>, which opens on the "P2P offers testbed" dashboard. It shows nodes up, peers,
-  books, validation outcomes, rejects by step, bandwidth, memory, book changes and publishes.
+- Grafana on <http://127.0.0.1:3000>, which opens on the "P2P makers-online testbed" dashboard. It shows nodes up,
+  peers, online makers, validation outcomes, rejects by step, bandwidth, memory, maker list changes and publishes.
 
 Natively, run `offer-testbed exporter --listen 127.0.0.1:9500` and point any Prometheus at it.
 
@@ -151,12 +151,16 @@ offer-testbed up --batch 20 --batch-interval-ms 1000   # faster ramp-up
 
 ## Results so far (native backend, 6-core laptop)
 
+Measured with the earlier message format, in which each message carried a maker's whole price ladder for one market
+(up to 4 KiB). Announcements are smaller now, so bandwidth figures are an upper bound; the testbed has not been re-run
+since the change.
+
 | Test | 10 nodes | 100 nodes |
 | --- | --- | --- |
 | Propagation, time to reach every node | p95 8 ms | p95 33 ms |
 | Expiry, removal after `expires_at` | max 0.41 s | max 0.50 s |
-| Cancel latency | p95 3 ms | p95 22 ms |
-| Fresh taker, full book (60 s refresh) | – | 54.5 s |
+| Withdrawal (then "cancel") latency | p95 3 ms | p95 22 ms |
+| Fresh taker, every maker listed (60 s refresh) | – | 54.5 s |
 | Load, 1,000 makers / 60 s: RSS | – | 23–25.5 MB per node |
 | Load: bandwidth per node | – | median 70 KB/s, worst 111 KB/s |
 | Load: probe latency | – | p50 22 ms, p95 217 ms (CPU saturated) |

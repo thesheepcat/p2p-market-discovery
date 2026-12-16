@@ -2,14 +2,14 @@
 
 use libp2p::{Multiaddr, PeerId};
 
-pub use crate::offer::book::{OfferEvent, RemovalReason};
+pub use crate::maker::store::{MakerEvent, RemovalReason};
 
 /// Everything the node reports on its event channel.
 #[derive(Debug, Clone)]
-#[allow(clippy::large_enum_variant)] // offer events dominate; boxing would only add allocations
+#[allow(clippy::large_enum_variant)] // maker events dominate; boxing would only add allocations
 pub enum NodeEvent {
-    /// The offer book changed.
-    Offer(OfferEvent),
+    /// The list of online makers changed.
+    Maker(MakerEvent),
     PeerConnected {
         peer: PeerId,
         outbound: bool,
@@ -24,17 +24,15 @@ pub enum NodeEvent {
     },
     /// A local publish did not reach the network.
     PublishFailed {
-        market: String,
         reason: String,
     },
 }
 
-/// A GossipSub mesh size for one market.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The GossipSub mesh of the makers topic.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MeshInfo {
-    pub market: String,
     pub mesh_peers: usize,
-    /// Connected peers subscribed to this market (mesh or not).
+    /// Connected peers subscribed to the topic (mesh or not).
     pub topic_peers: usize,
 }
 
@@ -58,10 +56,10 @@ pub struct NodeStatus {
     pub outbound_peers: usize,
     pub listen_addresses: Vec<Multiaddr>,
     pub external_addresses: Vec<Multiaddr>,
-    pub subscriptions: Vec<String>,
-    pub mesh: Vec<MeshInfo>,
-    pub book_entries: usize,
-    pub book_per_market: Vec<(String, usize)>,
+    /// Mesh of the makers topic (all zero on a bootstrap node, which joins no topic).
+    pub mesh: MeshInfo,
+    /// Makers currently in the local list.
+    pub online_makers: usize,
     pub known_peers: usize,
     pub routing_table_peers: usize,
     pub peers: Vec<PeerInfo>,

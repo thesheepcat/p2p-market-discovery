@@ -1,5 +1,5 @@
-//! The adversary: a plain GossipSub peer (no validation) that joins the market topic and sends
-//! invalid offers to its targets, then writes what happened to a JSON report.
+//! The adversary: a plain GossipSub peer (no validation) that joins the makers topic and sends
+//! invalid announcements to its targets, then writes what happened to a JSON report.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
@@ -12,7 +12,7 @@ use libp2p::gossipsub::{self, IdentTopic, MessageAuthenticity, ValidationMode};
 use libp2p::multiaddr::Protocol;
 use libp2p::swarm::SwarmEvent;
 use libp2p::{Multiaddr, PeerId, SwarmBuilder, noise, tcp, yamux};
-use offer_node::offer::model::{Envelope, Signed, envelope};
+use offer_node::maker::model::{Envelope, Signed, TOPIC, envelope};
 use prost::Message as _;
 use serde_json::json;
 
@@ -28,8 +28,6 @@ pub struct AttackArgs {
     /// Invalid messages per second.
     #[arg(long, default_value_t = 5.0)]
     pub rate: f64,
-    #[arg(long, default_value = "KAS-BTC")]
-    pub market: String,
     /// Where to write the JSON report.
     #[arg(long)]
     pub report: PathBuf,
@@ -38,7 +36,6 @@ pub struct AttackArgs {
 /// The rotating set of invalid messages; every call produces fresh bytes (new message ids).
 struct BadMessages {
     maker: SimMaker,
-    market: String,
     n: u64,
 }
 
@@ -47,20 +44,22 @@ impl BadMessages {
         self.n += 1;
         match self.n % 4 {
             0 => {
-                // Valid book with a corrupted signature.
-                let mut env = Envelope::decode(self.maker.signed_book(&self.market, 180_000).as_slice()).unwrap();
-                if let Some(envelope::Kind::Book(s)) = &mut env.kind {
+                // Valid announcement with a corrupted signature.
+                let mut env = Envelope::decode(self.maker.signed_online(180_000).as_slice()).unwrap();
+                if let Some(envelope::Kind::Online(s)) = &mut env.kind {
                     s.signature[0] ^= 0xff;
                 }
                 ("bad_signature", env.encode_to_vec())
             }
             1 => {
-                // Correctly signed book for another market, sent on this market's topic.
-                ("wrong_market", self.maker.signed_book("FAKE-COIN", 180_000))
+                // Correctly signed announcement that serves no swap direction.
+                let mut online = self.maker.next_online(180_000);
+                online.directions.clear();
+                ("no_directions", self.maker.key.sign_online(online))
             }
             2 => {
                 let garbage = Envelope {
-                    kind: Some(envelope::Kind::Book(Signed {
+                    kind: Some(envelope::Kind::Online(Signed {
                         body: rand::random::<[u8; 32]>().to_vec(),
                         signature: vec![7; 64],
                     })),
@@ -88,7 +87,7 @@ pub async fn run(a: AttackArgs) -> Result<()> {
         .with_swarm_config(|c| c.with_idle_connection_timeout(Duration::from_secs(60)))
         .build();
     let me = *swarm.local_peer_id();
-    let topic = IdentTopic::new(offer_node::offer::model::topic_for_market(&a.market));
+    let topic = IdentTopic::new(TOPIC);
     swarm.behaviour_mut().subscribe(&topic)?;
 
     let target_ids: Vec<(PeerId, Multiaddr)> = a
@@ -103,7 +102,7 @@ pub async fn run(a: AttackArgs) -> Result<()> {
         swarm.dial(addr.clone())?;
     }
 
-    let mut bad = BadMessages { maker: SimMaker::new(7), market: a.market.clone(), n: 0 };
+    let mut bad = BadMessages { maker: SimMaker::new(7), n: 0 };
     let maker_hex = bad.maker.hex.clone();
 
     let start = Instant::now();

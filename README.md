@@ -1,10 +1,25 @@
 # p2p-offers
 
-A peer-to-peer node that propagates signed market-maker offer books over Tor onion services or clearnet TCP. Makers publish their price ladders, and takers build a continuously updated local order book from them, with no central server.
+A peer-to-peer node over Tor onion services or clearnet TCP that tells takers which market makers are online. A maker announces "I'm ONLINE" with the swap directions it serves (KAS→BTC, BTC→KAS, KAS→LN, ...) and where takers reach it; when it leaves, it announces "I'm OFFLINE". Takers keep a live list of online makers, with no central server.
+
+The network carries no offers, prices or amounts. A taker who wants a quote asks the maker directly at its swap endpoint.
 
 ## How the network works
 
-A satkas maker and a satkas taker each talk to their own local node through the daemon API. The nodes form the peer-to-peer network: they find each other through bootstrap nodes and Kademlia, and relay offer books over GossipSub, one topic per market (`offers/v1/KAS-BTC`). Every node checks every message before it stores or forwards it, so a bad message stops at the first honest node and its sender loses score.
+A satkas maker and a satkas taker each talk to their own local node through the daemon API. The nodes form the peer-to-peer network: they find each other through bootstrap nodes and Kademlia, and relay signed maker announcements over GossipSub, on a single topic (`makers-online/v1`). Every node checks every message before it stores or forwards it, so a bad message stops at the first honest node and its sender loses score.
+
+### The messages
+
+| Message | Meaning | Main fields |
+| --- | --- | --- |
+| `MakerOnline` | "I'm ONLINE" | the maker's key, `directions` (1 to 16 swap directions), `swap_endpoint`, optional `contact` and `features`, `trust_proofs`, a creation time, an expiry at most 180 s later, and a sequence number |
+| `MakerOffline` | "I'm OFFLINE" | the maker's key, a creation time, and a sequence number |
+
+Both are signed by the maker's key (secp256k1 BIP340 Schnorr, like the satkas node key, or Ed25519).
+
+- **Swap directions** are written from the taker's side: `KAS → BTC` means a taker can swap KAS into BTC with this maker. Asset codes are 2 to 10 upper-case ASCII letters or digits (`KAS`, `BTC`, `LN`).
+- **Refresh:** a maker re-announces before its announcement expires, every 60 s in the examples. The maker chooses how often; the node only enforces the limits: an announcement lives at most 180 s, and each maker gets a burst of 3 messages, then one every 10 s.
+- **`trust_proofs`** is a placeholder for a future "proof of trust", such as proof of work, a bond or an attestation. Each entry is a `scheme` name plus up to 1 KiB of `data`, and there are at most 4. Nodes relay every scheme unchanged, so takers can judge makers by these proofs once a scheme is defined. In this version they are always empty.
 
 ### 1. Joining the network
 
@@ -23,13 +38,13 @@ sequenceDiagram
     loop Until 8 peers, 4 of them outbound
         N->>P: Connect to discovered peers
     end
-    N->>P: Join the market topic (GossipSub)
+    N->>P: Join the makers topic (GossipSub)
     loop While running
         N->>P: Ping, discover new peers, rotate one outbound peer every ~45 min
     end
 ```
 
-### 2. Sharing and receiving offers
+### 2. Announcing and following makers
 
 ```mermaid
 sequenceDiagram
@@ -40,22 +55,23 @@ sequenceDiagram
     participant TN as Taker's node
     participant T as satkas taker
 
-    Note over M,TN: Part 1: the maker shares its offers
-    loop Every 60 s and on price changes
-        M->>MN: Publish signed offer book
+    Note over M,TN: Part 1: the maker says it is online
+    loop Every 60 s (the maker's choice, at most 180 s)
+        M->>MN: Publish signed MakerOnline (directions, swap endpoint)
         MN->>P: Broadcast (GossipSub)
         P->>TN: Check and forward
     end
-    M->>MN: Cancel when leaving (like satkas server_goodbye)
-    MN->>P: Broadcast cancel
-    P->>TN: Forward, every node removes the book
+    M->>MN: MakerOffline when leaving
+    MN->>P: Broadcast
+    P->>TN: Forward, every node drops the maker
 
-    Note over TN,T: Part 2: the taker receives the offers
-    T->>TN: Subscribe and read current offers
-    TN-->>T: All live offer books
+    Note over TN,T: Part 2: the taker follows who is online
+    T->>TN: Read the online makers (optionally for one direction)
+    TN-->>T: Every online maker
     loop While running
-        TN-->>T: Events: book added, updated or removed
+        TN-->>T: Events: maker online, updated or offline
     end
+    T->>M: Ask for a quote and swap, directly at the maker's swap endpoint
 ```
 
 ## Build
@@ -69,7 +85,7 @@ cargo build --release           # the daemon: target/release/p2p-offers
 ## Run
 
 ```sh
-cp node.example.toml node.toml   # edit network_mode, bootstrap peers and markets
+cp node.example.toml node.toml   # edit network_mode and bootstrap peers
 ./target/release/p2p-offers --config node.toml
 ```
 
@@ -79,7 +95,7 @@ List as many bootstrap nodes as you like in `[bootstrap] peers`; a joining node 
 
 ```toml
 network_mode   = "clearnet"
-bootstrap_node = true          # joins no market, hands out peer addresses, hangs up after 10 s (30 s on Tor)
+bootstrap_node = true          # joins no topic, hands out peer addresses, hangs up after 10 s (30 s on Tor)
 
 [clearnet]
 listen         = ["0.0.0.0:4002"]
@@ -105,26 +121,27 @@ HiddenServicePort 4001 127.0.0.1:4001
 
 Then set `network_mode = "tor"` and fill in `[tor] onion_address` from `HiddenServiceDir/hostname`. The node refuses to start if the SOCKS proxy is unreachable or the configuration would allow a clearnet connection.
 
-### Offer book
+### List of online makers
 
-Every node keeps the live offers of its markets in memory, so it can check new messages (sequence, cancels, limits) and answer a taker at once. Nothing is written to disk: after a restart the book refills from the makers' next refreshes. Each maker has one book per market; a refresh replaces it. The limits are in `[offers]`:
+Every node keeps the makers that are currently online in memory, so it can check new messages (sequence, offline announcements, limits) and answer a taker at once. Nothing is written to disk: after a restart, the list refills from the makers' next announcements. Each maker has one entry, and each announcement replaces the previous one. A maker leaves the list when it announces `MakerOffline` or when its announcement expires. The limits are in `[makers]`:
 
 ```toml
-[offers]
-max_books_per_maker = 8               # one per market, up to 8 markets per maker key
-max_book_entries    = 50000           # books kept in total
-full_book_policy    = "newest_first"  # or "first_come"
+[makers]
+max_makers             = 50000           # online makers kept
+full_store_policy      = "newest_first"  # or "first_come"
+max_ttl_secs           = 180             # longest announcement lifetime
+rate_limit_burst       = 3               # messages per maker in a burst,
+rate_limit_period_secs = 10              # then one every 10 s
 ```
 
-When the book is full and a maker it does not hold yet publishes:
+When the list is full and a maker it does not hold yet announces itself:
 
-- **`newest_first`** (default): the new book is stored if it was created (signed `created_at_ms`) after the oldest stored book, which is evicted. Takers get a `BookRemoved` event with reason `EVICTED`. The evicted maker's next refresh competes again.
-- **`first_come`**: the new book is ignored until a slot frees up through a cancel or expiry.
-
+- **`newest_first`** (default): the new announcement is stored if it was created (signed `created_at_ms`) after the oldest stored one, and that oldest maker is evicted. Takers get a `maker_offline` event with reason `EVICTED`, and the evicted maker's next announcement competes again.
+- **`first_come`**: the new announcement is ignored until a slot frees up through an offline announcement or an expiry.
 
 ## Tests
 
-Unit tests sit next to the code in `crates/offer-node`. Integration tests in `testing/integration` start a few nodes inside the test process (up to 20) and check propagation, expiry, cancels, misbehaving peers, Tor mode with a fake SOCKS5 proxy, the bootstrap node and both daemon APIs. Together they take under a minute.
+Unit tests sit next to the code in `crates/offer-node`. Integration tests in `testing/integration` start a few nodes inside the test process (up to 20) and check propagation, expiry, offline announcements, misbehaving peers, Tor mode with a fake SOCKS5 proxy, the bootstrap node and both daemon APIs. Together they take under a minute.
 
 ```sh
 cargo test --workspace
@@ -147,11 +164,11 @@ Two test networks run many real `p2p-offers` daemons at once.
 | Transport | clearnet, optionally with Tor-like or WAN-like latency | the public Tor network: every node has its own `tor` and hidden service |
 | Nodes | 10 to 100+, native processes or Docker containers | as many as the machine's CPU allows (70 on 6 cores) |
 | Makers and takers | simulated by `offer-testbed` | the Python gRPC examples, unchanged |
-| Checks | scripted scenarios, each against a target | a monitor that keeps checking books reach every node and every taker |
+| Checks | scripted scenarios, each against a target | a monitor that keeps checking that every maker reaches every node and every taker, with the directions it announced |
 
 ### Testbed
 
-`testing/testbed` runs scenarios such as propagation, expiry, cancel, fresh taker, load, churn, adversary, rotation and mass join, and checks each result against a target. See [testing/testbed/README.md](testing/testbed/README.md) for every option and scenario.
+`testing/testbed` runs scenarios such as propagation, expiry, offline, fresh taker, load, churn, adversary, rotation and mass join, and checks each result against a target. See [testing/testbed/README.md](testing/testbed/README.md) for every option and scenario.
 
 ```sh
 cargo build --release -p p2p-offers -p offer-testbed
@@ -168,7 +185,7 @@ $T build && $T up --monitoring && $T suite && $T down
 
 ### Tor network test
 
-`testing/tor-network` runs one container per node, each with its own `tor` and its own daemon in Tor mode, joined through seed nodes. Makers (`maker_grpc.py`) and takers (`taker_grpc.py`) from [satkas-integration/examples](satkas-integration/examples/) run in their own containers, each attached to one node. Every 30 s a monitor reports whether makers keep publishing, every node holds every maker's latest book, how long books take to propagate, and whether every taker receives every maker's updates. Tor's bootstrap is CPU-heavy, so nodes start in batches. See [testing/tor-network/README.md](testing/tor-network/README.md).
+`testing/tor-network` runs one container per node, each with its own `tor` and its own daemon in Tor mode, joined through seed nodes. Makers (`maker_grpc.py`) and takers (`taker_grpc.py`) from [satkas-integration/examples](satkas-integration/examples/) run in their own containers, each attached to one node. Each maker announces its own set of swap directions. Every 30 s a monitor reports whether makers keep announcing, whether every node lists every maker at its latest announcement with exactly the directions it announced, how long announcements take to propagate, and whether every taker receives every maker's updates. It also counts the offline events takers receive. Tor's bootstrap is CPU-heavy, so nodes start in batches. See [testing/tor-network/README.md](testing/tor-network/README.md).
 
 ```sh
 cd testing/tor-network
@@ -185,17 +202,23 @@ docker compose down -v
 
 ## satkas integration
 
-A satkas maker or taker talks to its local daemon through one of two APIs: gRPC on the Unix socket `<data_dir>/node.sock`, or JSON-RPC 2.0 over WebSocket and HTTP on `127.0.0.1:9470` (enable it with `[jsonrpc] enabled = true`). Both authenticate with the cookie in `<data_dir>/.cookie`. Makers sign their books themselves, so their keys never reach the daemon.
+A satkas maker or taker talks to its local daemon through one of two APIs: gRPC on the Unix socket `<data_dir>/node.sock`, or JSON-RPC 2.0 over WebSocket and HTTP on `127.0.0.1:9470` (enable it with `[jsonrpc] enabled = true`). Both authenticate with the cookie in `<data_dir>/.cookie` (unless `[api] require_cookie = false`, for local testing). Makers sign their announcements themselves, so their keys never reach the daemon.
 
-[satkas-integration/SATKAS_INTEGRATION.md](satkas-integration/SATKAS_INTEGRATION.md) is the full reference: both APIs for makers and takers, the offer format and its rules, signing, errors, and standalone Python and TypeScript examples for every combination in [satkas-integration/examples](satkas-integration/examples/).
+| | gRPC | JSON-RPC |
+| --- | --- | --- |
+| Maker | `PublishSigned` (a signed `MakerOnline` or `MakerOffline`) | `publishSigned` |
+| Taker | `OnlineMakers`, `Events` (optional direction filter) | `onlineMakers`, `subscribeEvents` |
+| Both | `Status`, `ContactAddresses`, `Metrics` | `status`, `contactAddresses`, `metrics` |
+
+[satkas-integration/SATKAS_INTEGRATION.md](satkas-integration/SATKAS_INTEGRATION.md) is the full reference: both APIs for makers and takers, the message format and its rules, signing, errors, and standalone Python and TypeScript examples for every combination in [satkas-integration/examples](satkas-integration/examples/).
 
 ## Metrics
 
-Set `[metrics] enabled = true` to serve Prometheus/OpenMetrics text on `127.0.0.1:9464`. It includes libp2p metrics plus `offer_node_validation_total{outcome,step}`, `offer_node_book_entries`, `offer_node_book_events_total{kind}` (added, updated, cancelled, expired, evicted), `offer_node_connected_peers`, `libp2p_bandwidth_bytes_total{direction}` and `process_resident_memory_bytes`.
+Set `[metrics] enabled = true` to serve Prometheus/OpenMetrics text on `127.0.0.1:9464`. It includes libp2p metrics plus `offer_node_validation_total{outcome,step}`, `offer_node_online_makers`, `offer_node_maker_events_total{kind}` (online, updated, offline_announced, expired, evicted), `offer_node_connected_peers`, `libp2p_bandwidth_bytes_total{direction}` and `process_resident_memory_bytes`.
 
 ## To be implemented
 
 These optional parts of the specification are not built yet. Their config sections are accepted, but enabling them stops the node from starting.
 
-- **Snapshot protocol (M6):** a node that has just connected does not download the current book from its peers. It fills its book from the makers' next refreshes, within about 60 to 90 seconds. Config: `[snapshot]`.
-- **Anti-spam proof of work (M7):** maker keys cost nothing to create, so nothing stops one party from publishing books under many keys. Config: `[anti_spam]`, where only `kind = "none"` is accepted.
+- **Snapshot protocol (M6):** a node that has just connected does not download the current list of online makers from its peers. It fills its list from the makers' next announcements, within about 60 to 90 seconds. Config: `[snapshot]`.
+- **Proof of trust / anti-spam (M7):** maker keys cost nothing to create, so nothing stops one party from announcing many makers. The `trust_proofs` field is reserved for this, but no scheme is defined or checked yet. Config: `[anti_spam]`, where only `kind = "none"` is accepted.

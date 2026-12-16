@@ -1,32 +1,31 @@
 // satkas taker over the p2p-offers JSON-RPC API (WebSocket).
 //
-// Keeps an order book in step with the network: reads the current books, then applies every change.
+// Keeps a live list of the makers that are ONLINE: reads the current list, then applies every
+// change. Prices and amounts are not on the network: ask a maker at its swap endpoint.
 // The daemon needs `[jsonrpc] enabled = true`.
 //
 // Setup (in this folder):  npm install
-// Run (Node.js 22.18 or later runs TypeScript directly):
-//   node taker_jsonrpc.ts --data-dir ~/.p2p-offers
+// Run (Node.js 22.18 or later runs TypeScript directly), optionally only makers serving KAS->BTC:
+//   node taker_jsonrpc.ts --data-dir ~/.p2p-offers [--from KAS --to BTC]
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import WebSocket from "ws";
 
-const MARKET = "KAS-BTC";
-
-/** Stand-in for the satkas Orderbook: same two methods. */
-class Orderbook {
+/** The taker's view of who is online, keyed by maker public key. */
+class OnlineMakers {
   makers = new Map<string, any>();
 
-  replaceMaker(pubkey: string, swapEndpoint: string, payload: any) {
-    this.makers.set(pubkey, payload);
-    console.log(`maker ${pubkey.slice(0, 12)}… at ${swapEndpoint}: sat2kas=${JSON.stringify(payload.sat2kas)} (${this.makers.size} makers)`);
+  put(pubkey: string, swapEndpoint: string, directions: { from_asset: string; to_asset: string }[], maker: any) {
+    this.makers.set(pubkey, maker);
+    const dirs = directions.map((d) => `${d.from_asset}->${d.to_asset}`).join(", ");
+    console.log(`maker ${pubkey.slice(0, 12)}… at ${swapEndpoint}: ${dirs} (${this.makers.size} makers)`);
   }
 
-  dropMaker(pubkey: string) {
-    this.makers.delete(pubkey);
-    console.log(`maker ${pubkey.slice(0, 12)}… gone (${this.makers.size} makers)`);
+  drop(pubkey: string, reason: string) {
+    if (this.makers.delete(pubkey)) console.log(`maker ${pubkey.slice(0, 12)}… offline (${reason}) (${this.makers.size} makers)`);
   }
 }
 
@@ -45,12 +44,13 @@ class JsonRpc {
       const waiter = this.pending.get(msg.id);
       if (!waiter) return;
       this.pending.delete(msg.id);
+      // Error codes: -32602 invalid input, 1001 no peer on the makers topic, 1002 shutting down, 1003 internal.
       msg.error ? waiter.fail(new Error(`${msg.error.code}: ${msg.error.message}`)) : waiter.ok(msg.result);
     });
   }
 
-  static open(url: string, cookie: string): Promise<JsonRpc> {
-    const ws = new WebSocket(url, { headers: { authorization: cookie } });
+  static open(url: string, cookie: string | undefined): Promise<JsonRpc> {
+    const ws = new WebSocket(url, { headers: cookie ? { authorization: cookie } : {} });
     return new Promise((ok, fail) => {
       ws.once("open", () => ok(new JsonRpc(ws)));
       ws.once("error", fail); // e.g. "Unexpected server response: 401" for a wrong cookie
@@ -68,42 +68,46 @@ class JsonRpc {
   }
 }
 
-function applyBook(orderbook: Orderbook, book: any) {
-  // `satkas_payload` is the satkas `server_ping` payload.
-  orderbook.replaceMaker(book.maker_pubkey_hex, book.swap_endpoint, book.satkas_payload);
+/** The cookie, if the daemon wrote one (it may run with require_cookie = false). */
+function readCookie(dataDir: string): string | undefined {
+  const path = join(dataDir, ".cookie");
+  return existsSync(path) ? readFileSync(path, "utf8").trim() : undefined;
 }
 
 const { values: args } = parseArgs({
   options: {
     "data-dir": { type: "string", default: join(homedir(), ".p2p-offers") },
     url: { type: "string", default: "ws://127.0.0.1:9470" },
+    from: { type: "string" }, // only makers a taker can swap this asset away to
+    to: { type: "string" }, // only makers a taker can receive this asset from
   },
 });
-const cookie = readFileSync(join(args["data-dir"]!, ".cookie"), "utf8").trim();
-const rpc = await JsonRpc.open(args.url!, cookie);
-const orderbook = new Orderbook();
+// Empty fields match any asset.
+const filter = { from_asset: args.from ?? "", to_asset: args.to ?? "" };
+const rpc = await JsonRpc.open(args.url!, readCookie(args["data-dir"]!));
+const online = new OnlineMakers();
+const put = (m: any) => online.put(m.maker_pubkey_hex, m.swap_endpoint, m.directions, m);
 
-const loadBook = async () => {
-  const { books } = await rpc.call("offers", { market: MARKET });
-  for (const book of books) applyBook(orderbook, book);
+const load = async () => {
+  const { makers } = await rpc.call("onlineMakers", filter);
+  for (const m of makers) put(m);
 };
 
 rpc.onEvent = (event) => {
   switch (event.kind) {
-    case "book_added":
-    case "book_updated":
-      applyBook(orderbook, event.book);
+    case "maker_online":
+    case "maker_updated":
+      put(event.maker);
       break;
-    case "book_removed": // reason: cancelled, expired or evicted
-      orderbook.dropMaker(event.maker_pubkey_hex);
+    case "maker_offline": // reason: announced, expired or evicted
+      online.drop(event.maker_pubkey_hex, event.reason);
       break;
-    case "lagged": // this client fell behind and missed events: reload the book
-      loadBook();
+    case "lagged": // this client fell behind and missed events: reload the list
+      load();
       break;
   }
 };
-await rpc.call("subscribe", { market: MARKET });
-// Subscribe to events before reading the book, so no change is missed in between.
-await rpc.call("subscribeEvents", { market: MARKET });
-await loadBook();
+// Subscribe to events before reading the list, so no change is missed in between.
+await rpc.call("subscribeEvents", filter);
+await load();
 process.once("SIGINT", () => rpc.close());

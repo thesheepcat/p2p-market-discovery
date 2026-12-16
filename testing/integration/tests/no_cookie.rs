@@ -27,8 +27,7 @@ fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn apis_without_cookie() {
     let dir = tempfile::tempdir().unwrap();
-    let mut cfg = Config::clearnet_for_tests(dir.path(), format!("127.0.0.1:{}", free_port()).parse().unwrap());
-    cfg.markets.subscribe = vec!["KAS-BTC".into()];
+    let cfg = Config::clearnet_for_tests(dir.path(), format!("127.0.0.1:{}", free_port()).parse().unwrap());
     let (node, handle) = Node::start(cfg.clone()).await.unwrap();
 
     // gRPC served without a cookie: a wrong or an empty cookie is ignored.

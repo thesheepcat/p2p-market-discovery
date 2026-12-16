@@ -1,5 +1,6 @@
-//! `offer-testbed`: a local test network of offer nodes (Docker Compose or native processes),
-//! with scenarios that measure propagation, expiry, cancellation, fresh-taker sync, load, churn
+//! `offer-testbed`: a local test network of maker-announcement nodes (Docker Compose or native
+//! processes), with scenarios that measure propagation, expiry, offline announcements, fresh-taker
+//! sync, load, churn
 //! and resistance to an invalid-message attacker.
 
 #![forbid(unsafe_code)]
@@ -58,8 +59,6 @@ enum Cmd {
         /// Extra nodes not started by `up`, for the fresh-taker scenario.
         #[arg(long, default_value_t = 2)]
         late: usize,
-        #[arg(long, default_value = "KAS-BTC")]
-        market: String,
         /// Latency emulation (Docker only).
         #[arg(long, value_enum, default_value_t = NetemProfile::Off)]
         netem: NetemProfile,
@@ -71,7 +70,7 @@ enum Cmd {
         /// a short run; the node default is 2700.
         #[arg(long, default_value_t = 2700)]
         rotation_interval_secs: u64,
-        /// Run the core nodes as dedicated bootstrap nodes (no market, short sessions).
+        /// Run the core nodes as dedicated bootstrap nodes (no topic, short sessions).
         #[arg(long)]
         bootstrap_mode: bool,
         #[arg(long, default_value = "p2p-offers-testbed:latest")]
@@ -106,7 +105,7 @@ enum Cmd {
     },
     /// Stop and remove every node (and the monitoring stack).
     Down,
-    /// One line per node: running, peers, mesh, books, memory, traffic.
+    /// One line per node: running, peers, mesh, online makers, memory, traffic.
     Status,
     /// Start nodes (e.g. after `stop`).
     Start { nodes: Vec<String> },
@@ -145,14 +144,14 @@ enum Cmd {
 
 #[derive(Subcommand)]
 enum Scenario {
-    /// Time for an offer to reach every node (p50/p95/p99), and coverage.
+    /// Time for a MakerOnline announcement to reach every node (p50/p95/p99), and coverage.
     Propagation(scenarios::PropagationParams),
-    /// Time for a freshly started node to hold every live offer.
+    /// Time for a freshly started node to list every online maker.
     FreshTaker(scenarios::FreshTakerParams),
-    /// Offers that are not refreshed disappear everywhere after expires_at.
+    /// Makers that do not re-announce disappear everywhere after expires_at.
     Expiry(scenarios::ExpiryParams),
-    /// Cancelled offers disappear everywhere; replays are refused.
-    Cancel(scenarios::CancelParams),
+    /// Makers announcing MakerOffline disappear everywhere; replays are refused.
+    Offline(scenarios::OfflineParams),
     /// Many makers refreshing: memory, bandwidth, convergence, latency under load.
     Load(scenarios::LoadParams),
     /// Take a share of the nodes down and back: coverage meanwhile and recovery.
@@ -181,7 +180,6 @@ async fn main() -> Result<()> {
             nodes,
             core,
             late,
-            market,
             netem,
             min_peers,
             min_outbound,
@@ -208,7 +206,6 @@ async fn main() -> Result<()> {
                 nodes,
                 core,
                 late,
-                market,
                 netem,
                 min_peers,
                 min_outbound,
@@ -295,7 +292,7 @@ async fn run_scenario(ctx: &Ctx, s: Scenario) -> Result<Report> {
         Scenario::Propagation(p) => scenarios::propagation(ctx, p).await,
         Scenario::FreshTaker(p) => scenarios::fresh_taker(ctx, p).await,
         Scenario::Expiry(p) => scenarios::expiry(ctx, p).await,
-        Scenario::Cancel(p) => scenarios::cancel(ctx, p).await,
+        Scenario::Offline(p) => scenarios::offline(ctx, p).await,
         Scenario::Load(p) => scenarios::load(ctx, p).await,
         Scenario::Churn(p) => scenarios::churn(ctx, p).await,
         Scenario::Adversary(p) => scenarios::adversary(ctx, p).await,
@@ -313,8 +310,8 @@ async fn suite(ctx: &Ctx, quick: bool) -> Result<()> {
             timeout_s: 30,
             background_makers: 0,
         }),
-        Scenario::Expiry(ExpiryParams { books: 10, ttl_s: 20, timeout_s: 30 }),
-        Scenario::Cancel(CancelParams { books: 10, timeout_s: 30 }),
+        Scenario::Expiry(ExpiryParams { makers: 10, ttl_s: 20, timeout_s: 30 }),
+        Scenario::Offline(OfflineParams { makers: 10, timeout_s: 30 }),
     ];
     if ctx.tb.nodes.iter().any(|n| n.late) {
         plan.push(Scenario::FreshTaker(FreshTakerParams {
@@ -395,7 +392,7 @@ async fn status(ctx: &Ctx) -> Result<()> {
     let metrics = ctx.cluster.all_metrics(&indices).await;
     println!(
         "{:<9} {:<5} {:<8} {:>5} {:>4} {:>5} {:>5} {:>5} {:>6} {:>8} {:>9} {:>9}",
-        "node", "role", "state", "peers", "out", "mesh", "kad", "known", "books", "rss MB", "in MB", "out MB"
+        "node", "role", "state", "peers", "out", "mesh", "kad", "known", "makers", "rss MB", "in MB", "out MB"
     );
     for (k, n) in ctx.tb.nodes.iter().enumerate() {
         let role = if ctx.tb.is_seed(n) {
@@ -421,7 +418,7 @@ async fn status(ctx: &Ctx) -> Result<()> {
                     ctx.cluster.mesh_peers(s),
                     s.routing_table_peers,
                     s.known_peers,
-                    ctx.cluster.market_books(s),
+                    ctx.cluster.online_makers(s),
                     m.rss() / 1048576.0,
                     m.bytes_in() / 1048576.0,
                     m.bytes_out() / 1048576.0

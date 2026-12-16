@@ -3,11 +3,11 @@
 //! (all calls except the subscription). It offers the same calls as the gRPC API.
 //!
 //! ```text
-//! → {"jsonrpc":"2.0","id":1,"method":"offers","params":{"market":"KAS-BTC"}}
-//! ← {"jsonrpc":"2.0","id":1,"result":{"books":[...]}}
-//! → {"jsonrpc":"2.0","id":2,"method":"subscribeEvents","params":{"market":"KAS-BTC"}}
+//! → {"jsonrpc":"2.0","id":1,"method":"onlineMakers","params":{"from_asset":"KAS"}}
+//! ← {"jsonrpc":"2.0","id":1,"result":{"makers":[...]}}
+//! → {"jsonrpc":"2.0","id":2,"method":"subscribeEvents","params":{}}
 //! ← {"jsonrpc":"2.0","id":2,"result":"<subscription id>"}
-//! ← {"jsonrpc":"2.0","method":"event","params":{"subscription":"<id>","result":{"kind":"book_added",...}}}
+//! ← {"jsonrpc":"2.0","method":"event","params":{"subscription":"<id>","result":{"kind":"maker_online",...}}}
 //! ```
 //!
 //! Authentication: the cookie (contents of `<data_dir>/.cookie`) in the `authorization` header,
@@ -28,16 +28,16 @@ use jsonrpsee::server::{
     SubscriptionMessage,
 };
 use jsonrpsee::types::{ErrorObjectOwned, Params};
-use offer_node::{NodeError, NodeEvent, NodeHandle, OfferEvent, RemovalReason, StoredBook};
+use offer_node::{MakerEvent, NodeError, NodeEvent, NodeHandle, RemovalReason, StoredMaker};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::{AUTH_HEADER, constant_time_eq};
 
-/// Largest request body. A signed envelope is at most 4 KiB, 8 KiB as hex.
+/// Largest request body. A signed envelope is at most 8 KiB, 16 KiB as hex.
 pub const MAX_REQUEST_BYTES: u32 = 64 * 1024;
-/// Largest response body: `offers` on a full book can be large.
+/// Largest response body: `onlineMakers` on a full list can be large.
 pub const MAX_RESPONSE_BYTES: u32 = 256 * 1024 * 1024;
 /// Concurrent connections.
 pub const MAX_CONNECTIONS: u32 = 64;
@@ -56,8 +56,8 @@ fn error(code: i32, message: impl Into<String>) -> ErrorObjectOwned {
 
 fn to_error(e: NodeError) -> ErrorObjectOwned {
     let code = match e {
-        NodeError::Validation(_) | NodeError::InvalidMarket(_) => codes::INVALID_PARAMS,
-        NodeError::InsufficientPeers(_) => codes::NOT_ENOUGH_PEERS,
+        NodeError::Validation(_) | NodeError::BootstrapNode => codes::INVALID_PARAMS,
+        NodeError::InsufficientPeers => codes::NOT_ENOUGH_PEERS,
         NodeError::Shutdown => codes::SHUTTING_DOWN,
         _ => codes::INTERNAL,
     };
@@ -69,68 +69,58 @@ fn parse<T: for<'de> Deserialize<'de>>(params: &Params<'_>) -> Result<T, ErrorOb
 }
 
 #[derive(Debug, Deserialize)]
-struct MarketParams {
-    market: String,
-}
-
-#[derive(Debug, Deserialize)]
 struct PublishParams {
     /// The signed `Envelope` (protobuf bytes), hex-encoded.
     envelope_hex: String,
 }
 
-#[derive(Debug, Deserialize)]
-struct OffersParams {
-    market: String,
-    /// Only books with this side (e.g. `sat2kas`); empty or absent for all.
-    #[serde(default)]
-    swap_type: String,
-}
-
+/// Optional direction filter, taker's side; an empty or absent field matches any asset.
 #[derive(Debug, Default, Deserialize)]
-struct EventsParams {
-    /// Only offer events of this market; empty or absent for all. Connectivity events are always sent.
+struct DirectionParams {
     #[serde(default)]
-    market: String,
+    from_asset: String,
+    #[serde(default)]
+    to_asset: String,
 }
 
-/// A stored book as JSON. `satkas_payload` is the satkas `server_ping` payload, ready for
-/// `Orderbook.replace_maker(maker_pubkey_hex, payload["swap_endpoint"], payload)`.
-pub fn book_json(b: &StoredBook) -> Value {
+/// An online maker as JSON: every field of its signed `MakerOnline`, plus the envelope.
+pub fn maker_json(m: &StoredMaker) -> Value {
+    let a = &m.online;
     json!({
-        "maker_pubkey_hex": b.key.maker.pubkey_hex(),
-        "key_type": b.key.maker.key_type.as_str_name(),
-        "market": b.key.market,
-        "sequence": b.book.sequence,
-        "created_at_ms": b.book.created_at_ms,
-        "expires_at_ms": b.book.expires_at_ms,
-        "received_at_ms": b.received_at_ms,
-        "swap_endpoint": b.book.swap_endpoint,
-        "envelope_hex": hex::encode(&b.envelope),
-        "satkas_payload": b.to_satkas_payload(),
+        "maker_pubkey_hex": m.maker.pubkey_hex(),
+        "key_type": m.maker.key_type.as_str_name(),
+        "sequence": a.sequence,
+        "created_at_ms": a.created_at_ms,
+        "expires_at_ms": a.expires_at_ms,
+        "received_at_ms": m.received_at_ms,
+        "directions": a.directions.iter().map(|d| json!({"from_asset": d.from_asset, "to_asset": d.to_asset})).collect::<Vec<_>>(),
+        "swap_endpoint": a.swap_endpoint,
+        "contact": a.contact,
+        "features": a.features.iter().map(|f| json!({"key": f.key, "value": f.value})).collect::<Vec<_>>(),
+        "trust_proofs": a.trust_proofs.iter().map(|p| json!({"scheme": p.scheme, "data_hex": hex::encode(&p.data)})).collect::<Vec<_>>(),
+        "envelope_hex": hex::encode(&m.envelope),
     })
 }
 
-/// A node event as JSON; `None` filters it out.
-pub fn event_json(event: &NodeEvent, market_filter: &str) -> Option<Value> {
-    let wanted = |m: &str| market_filter.is_empty() || market_filter == m;
+/// A node event as JSON; `None` filters it out. The direction filter applies to `maker_online`
+/// and `maker_updated` only.
+pub fn event_json(event: &NodeEvent, from: &str, to: &str) -> Option<Value> {
     Some(match event {
-        NodeEvent::Offer(OfferEvent::Added(b)) if wanted(&b.key.market) => json!({"kind": "book_added", "book": book_json(b)}),
-        NodeEvent::Offer(OfferEvent::Updated(b)) if wanted(&b.key.market) => {
-            json!({"kind": "book_updated", "book": book_json(b)})
+        NodeEvent::Maker(MakerEvent::Online(m)) if m.matches(from, to) => json!({"kind": "maker_online", "maker": maker_json(m)}),
+        NodeEvent::Maker(MakerEvent::Updated(m)) if m.matches(from, to) => {
+            json!({"kind": "maker_updated", "maker": maker_json(m)})
         }
-        NodeEvent::Offer(OfferEvent::Removed { key, reason }) if wanted(&key.market) => json!({
-            "kind": "book_removed",
-            "maker_pubkey_hex": key.maker.pubkey_hex(),
-            "key_type": key.maker.key_type.as_str_name(),
-            "market": key.market,
+        NodeEvent::Maker(MakerEvent::Offline { maker, reason }) => json!({
+            "kind": "maker_offline",
+            "maker_pubkey_hex": maker.pubkey_hex(),
+            "key_type": maker.key_type.as_str_name(),
             "reason": match reason {
+                RemovalReason::Announced => "announced",
                 RemovalReason::Expired => "expired",
-                RemovalReason::Cancelled => "cancelled",
                 RemovalReason::Evicted => "evicted",
             },
         }),
-        NodeEvent::Offer(_) => return None,
+        NodeEvent::Maker(_) => return None,
         NodeEvent::PeerConnected { peer, outbound } => {
             json!({"kind": "peer_connected", "peer_id": peer.to_string(), "outbound": outbound})
         }
@@ -138,7 +128,7 @@ pub fn event_json(event: &NodeEvent, market_filter: &str) -> Option<Value> {
         NodeEvent::BelowMinPeers { connected, min_peers } => {
             json!({"kind": "below_min_peers", "connected": connected, "min_peers": min_peers})
         }
-        NodeEvent::PublishFailed { market, reason } => json!({"kind": "publish_failed", "market": market, "reason": reason}),
+        NodeEvent::PublishFailed { reason } => json!({"kind": "publish_failed", "reason": reason}),
     })
 }
 
@@ -152,12 +142,8 @@ async fn status_json(handle: &NodeHandle) -> Result<Value, NodeError> {
         "outbound_peers": s.outbound_peers,
         "listen_addresses": s.listen_addresses.iter().map(|a| a.to_string()).collect::<Vec<_>>(),
         "external_addresses": s.external_addresses.iter().map(|a| a.to_string()).collect::<Vec<_>>(),
-        "subscriptions": s.subscriptions,
-        "mesh": s.mesh.iter().map(|m| json!({
-            "market": m.market, "mesh_peers": m.mesh_peers, "topic_peers": m.topic_peers,
-        })).collect::<Vec<_>>(),
-        "book_entries": s.book_entries,
-        "book_per_market": s.book_per_market.iter().map(|(m, n)| json!({"market": m, "books": n})).collect::<Vec<_>>(),
+        "mesh": {"mesh_peers": s.mesh.mesh_peers, "topic_peers": s.mesh.topic_peers},
+        "online_makers": s.online_makers,
         "known_peers": s.known_peers,
         "routing_table_peers": s.routing_table_peers,
         "peers": s.peers.iter().map(|p| json!({
@@ -167,13 +153,13 @@ async fn status_json(handle: &NodeHandle) -> Result<Value, NodeError> {
 }
 
 /// Forwards node events to one subscriber until it unsubscribes or disconnects.
-async fn follow_events(pending: PendingSubscriptionSink, handle: Arc<NodeHandle>, market: String) {
+async fn follow_events(pending: PendingSubscriptionSink, handle: Arc<NodeHandle>, filter: DirectionParams) {
     let mut rx = handle.events();
     let Ok(sink) = pending.accept().await else { return };
     loop {
         let event = tokio::select! {
             r = rx.recv() => match r {
-                Ok(event) => match event_json(&event, &market) {
+                Ok(event) => match event_json(&event, &filter.from_asset, &filter.to_asset) {
                     Some(v) => v,
                     None => continue,
                 },
@@ -193,18 +179,6 @@ async fn follow_events(pending: PendingSubscriptionSink, handle: Arc<NodeHandle>
 pub fn rpc_module(handle: NodeHandle) -> RpcModule<NodeHandle> {
     let mut m = RpcModule::new(handle);
     let ok = || json!({});
-    m.register_async_method("subscribe", move |params, h, _| async move {
-        let p: MarketParams = parse(&params)?;
-        h.subscribe(&p.market).await.map_err(to_error)?;
-        Ok::<_, ErrorObjectOwned>(ok())
-    })
-    .expect("unique method");
-    m.register_async_method("unsubscribe", move |params, h, _| async move {
-        let p: MarketParams = parse(&params)?;
-        h.unsubscribe(&p.market).await.map_err(to_error)?;
-        Ok::<_, ErrorObjectOwned>(ok())
-    })
-    .expect("unique method");
     m.register_async_method("publishSigned", move |params, h, _| async move {
         let p: PublishParams = parse(&params)?;
         let envelope =
@@ -213,12 +187,11 @@ pub fn rpc_module(handle: NodeHandle) -> RpcModule<NodeHandle> {
         Ok::<_, ErrorObjectOwned>(ok())
     })
     .expect("unique method");
-    m.register_async_method("offers", |params, h, _| async move {
-        let p: OffersParams = parse(&params)?;
-        let books = h.offers(&p.market).await.map_err(to_error)?;
-        let books: Vec<Value> =
-            books.iter().filter(|b| p.swap_type.is_empty() || b.side(&p.swap_type).is_some()).map(book_json).collect();
-        Ok::<_, ErrorObjectOwned>(json!({ "books": books }))
+    m.register_async_method("onlineMakers", |params, h, _| async move {
+        let p: DirectionParams = parse::<Option<DirectionParams>>(&params)?.unwrap_or_default();
+        let makers = h.online_makers().await.map_err(to_error)?;
+        let makers: Vec<Value> = makers.iter().filter(|m| m.matches(&p.from_asset, &p.to_asset)).map(maker_json).collect();
+        Ok::<_, ErrorObjectOwned>(json!({ "makers": makers }))
     })
     .expect("unique method");
     m.register_async_method("status", |_, h, _| async move { status_json(&h).await.map_err(to_error) }).expect("unique method");
@@ -229,8 +202,8 @@ pub fn rpc_module(handle: NodeHandle) -> RpcModule<NodeHandle> {
     .expect("unique method");
     m.register_method("metrics", |_, h, _| json!({ "openmetrics": h.metrics().render() })).expect("unique method");
     m.register_subscription("subscribeEvents", "event", "unsubscribeEvents", |params, pending, h, _| async move {
-        let p: EventsParams = params.parse::<Option<EventsParams>>().ok().flatten().unwrap_or_default();
-        follow_events(pending, h, p.market).await;
+        let p: DirectionParams = params.parse::<Option<DirectionParams>>().ok().flatten().unwrap_or_default();
+        follow_events(pending, h, p).await;
     })
     .expect("unique method");
     m

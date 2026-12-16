@@ -11,31 +11,33 @@ use futures::StreamExt;
 use libp2p::gossipsub::{self, IdentTopic, MessageAuthenticity, ValidationMode};
 use libp2p::swarm::SwarmEvent;
 use libp2p::{Multiaddr, SwarmBuilder, noise, tcp, yamux};
-use offer_node::offer::model::{Envelope, Signed, envelope};
+use offer_node::maker::model::{Envelope, Signed, TOPIC, envelope};
 use offer_node::{KeyType, MakerSigningKey, SystemClock};
 use prost::Message as _;
 
 fn bad_messages(now_ms: u64) -> Vec<Vec<u8>> {
     let key = MakerSigningKey::generate(KeyType::Ed25519);
-    let good = key.sign_book(sample_book(MARKET, now_ms, 1, 180_000));
+    let good = key.sign_online(sample_online(now_ms, 1, 180_000));
     // Same envelope with a corrupted signature.
     let mut bad_sig = Envelope::decode(good.as_slice()).unwrap();
-    if let Some(envelope::Kind::Book(s)) = &mut bad_sig.kind {
+    if let Some(envelope::Kind::Online(s)) = &mut bad_sig.kind {
         s.signature[0] ^= 0xff;
     }
-    // Book for another market on this topic.
-    let wrong_topic = key.sign_book(sample_book("APPLE-USD", now_ms, 2, 180_000));
+    // Validly signed, but announces no swap direction.
+    let mut no_directions = sample_online(now_ms, 2, 180_000);
+    no_directions.directions.clear();
+    let bad_fields = key.sign_online(no_directions);
     // Undecodable body.
-    let garbage_body = Envelope { kind: Some(envelope::Kind::Book(Signed { body: vec![0xff; 40], signature: vec![1; 64] })) };
-    vec![bad_sig.encode_to_vec(), wrong_topic, garbage_body.encode_to_vec(), vec![0xde, 0xad, 0xbe, 0xef]]
+    let garbage_body = Envelope { kind: Some(envelope::Kind::Online(Signed { body: vec![0xff; 40], signature: vec![1; 64] })) };
+    vec![bad_sig.encode_to_vec(), bad_fields, garbage_body.encode_to_vec(), vec![0xde, 0xad, 0xbe, 0xef]]
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn invalid_messages_are_rejected_not_forwarded_and_penalized() {
     init_tracing();
-    let a = start_clearnet(&[], &[MARKET], Arc::new(SystemClock)).await;
-    let b = start_clearnet(&[a.p2p_addr()], &[MARKET], Arc::new(SystemClock)).await;
-    assert!(wait_for_mesh(std::slice::from_ref(&b), MARKET, 1, Duration::from_secs(20)).await);
+    let a = start_clearnet(&[], Arc::new(SystemClock)).await;
+    let b = start_clearnet(&[a.p2p_addr()], Arc::new(SystemClock)).await;
+    assert!(wait_for_mesh(std::slice::from_ref(&b), 1, Duration::from_secs(20)).await);
 
     // The attacker: plain GossipSub, anonymous, no validation.
     let mut evil: libp2p::Swarm<gossipsub::Behaviour> = SwarmBuilder::with_new_identity()
@@ -54,7 +56,7 @@ async fn invalid_messages_are_rejected_not_forwarded_and_penalized() {
         .unwrap()
         .build();
     let evil_id = *evil.local_peer_id();
-    let topic = IdentTopic::new(format!("offers/v1/{MARKET}"));
+    let topic = IdentTopic::new(TOPIC);
     evil.behaviour_mut().subscribe(&topic).unwrap();
     evil.dial(a.addr.clone()).unwrap();
 
@@ -106,8 +108,8 @@ async fn invalid_messages_are_rejected_not_forwarded_and_penalized() {
     // Nothing reached the honest neighbour, and nothing was stored.
     let b_metrics = b.handle.metrics().render();
     assert!(!b_metrics.lines().any(|l| l.starts_with("offer_node_validation_total{")), "{b_metrics}");
-    assert!(a.handle.offers(MARKET).await.unwrap().is_empty());
-    assert!(b.handle.offers(MARKET).await.unwrap().is_empty());
+    assert!(a.handle.online_makers().await.unwrap().is_empty());
+    assert!(b.handle.online_makers().await.unwrap().is_empty());
 
     // Once blocked, it cannot reconnect.
     let blocked =

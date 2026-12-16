@@ -1,10 +1,10 @@
-# p2p-offers configuration. Every value shown is the default unless marked "required".
+# p2p-offers configuration (daemon and embedded node). Every value shown is the default unless marked "required".
 # Environment variables override file values: P2P_OFFERS__<SECTION>__<KEY>, e.g.
 #   P2P_OFFERS__CONNECTIONS__MIN_PEERS=12
 
 network_mode = "clearnet"            # "tor" | "clearnet"  (required)
 data_dir     = "~/.p2p-offers"       # node key, peers.json, .cookie, node.sock
-bootstrap_node = false               # true: dedicated bootstrap node. Joins no market, hands out
+bootstrap_node = false               # true: dedicated bootstrap node. Joins no topic, hands out
                                      # peer addresses and hangs up after bootstrap.session_secs.
                                      # Env: P2P_OFFERS__BOOTSTRAP_NODE=true
 
@@ -39,29 +39,23 @@ max_pending_outgoing     = 10
 idle_timeout_secs        = 60
 rotation_interval_secs   = 2700     # replace one outbound peer every ~45 min (0 = off)
 
-[markets]
-subscribe = ["KAS-BTC"]              # topics joined at startup
-
-[offers]
-max_books_per_maker    = 8           # live books per maker key, across markets
-max_book_entries       = 50000       # books kept in memory, across all makers and markets
-full_book_policy       = "newest_first"  # when full, a book from a new maker:
-                                     #   "newest_first": evicts the oldest stored book (by signed created_at),
-                                     #                   if the new one was created after it
+[makers]                             # maker announcements ("I'm ONLINE" / "I'm OFFLINE")
+max_makers             = 50000       # online makers kept in memory
+full_store_policy      = "newest_first"  # when full, an announcement from a maker not listed yet:
+                                     #   "newest_first": evicts the oldest stored announcement (by signed
+                                     #                   created_at), if the new one was created after it
                                      #   "first_come":   is ignored until a slot frees up
-max_future_skew_secs   = 30
-max_ttl_secs           = 180
-rate_limit_burst       = 3           # messages per (maker, market) in a burst ...
+max_future_skew_secs   = 30          # how far in the future created_at may be (clock skew)
+max_ttl_secs           = 180         # longest announcement lifetime; makers re-announce before it ends
+rate_limit_burst       = 3           # messages per maker in a burst ...
 rate_limit_period_secs = 10          # ... then one every this many seconds
-max_sides              = 8
-max_levels_per_side    = 32
 
 # Optional features, not built in this version: enabling them refuses to start.
 [snapshot]
 enabled = false
 
 [anti_spam]
-kind = "none"
+kind = "none"                        # future checks of the announcements' trust_proofs
 
 [api]                                # daemon mode
 socket = "node.sock"                 # relative to data_dir

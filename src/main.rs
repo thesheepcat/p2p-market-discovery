@@ -1,4 +1,4 @@
-//! `p2p-offers`: runs an offer node and serves its APIs: gRPC on a Unix socket and, when
+//! `p2p-offers`: runs a maker-announcement node and serves its APIs: gRPC on a Unix socket and, when
 //! enabled, JSON-RPC on a loopback port.
 
 use std::path::PathBuf;
@@ -10,7 +10,7 @@ use offer_node::{Config, Node};
 use p2p_offers::jsonrpc::JsonRpcServer;
 
 #[derive(Parser, Debug)]
-#[command(version, about = "P2P offer propagation node (daemon)")]
+#[command(version, about = "P2P node propagating market-maker online announcements (daemon)")]
 struct Args {
     /// Path of the TOML configuration file.
     #[arg(short, long, default_value = "node.toml")]

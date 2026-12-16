@@ -4,9 +4,9 @@
 Every node is a container with its own tor and hidden service on the public Tor network. The first
 --seeds nodes are seeds; every other node bootstraps from two of them. Makers and takers (the
 Python gRPC examples) run in their own containers, each attached to one node, spread across the
-non-seed nodes. Nodes start in batches (--batch-size every --batch-interval seconds, seeds
-first), since every tor's bootstrap is CPU-heavy. A monitor checks that makers keep publishing, nodes keep their books up to date and
-takers keep receiving the updates.
+non-seed nodes; each maker announces "I'm ONLINE" with its own set of swap directions. Nodes start in batches (--batch-size every --batch-interval seconds, seeds
+first), since every tor's bootstrap is CPU-heavy. A monitor checks that makers keep announcing, every node lists every
+online maker with the directions it announced, and takers keep receiving the updates.
 
     python3 generate.py --nodes 100 --makers 15 --takers 10
     PUID=$(id -u) PGID=$(id -g) docker compose up -d --build
@@ -30,7 +30,6 @@ x-node: &node
   environment: &node-env
     PUID: ${{PUID:-1000}}
     PGID: ${{PGID:-1000}}
-    MARKET: {market}
     LOG_LEVEL: ${{LOG_LEVEL:-info}}
 
 x-client: &client
@@ -46,9 +45,19 @@ services:
       context: ../..
       dockerfile: testing/tor-network/clients/Dockerfile
     entrypoint: ["python", "-u", "monitor.py"]
-    command: ["--market", "{market}", "--makers", "{makers}", "--takers", "{takers}"]
+    command: ["--makers", "{makers}", "--takers", "{takers}"]
     volumes: ["./runs:/runs", "./runs/clients:/logs"]
 """
+
+
+# Swap directions (taker's side, FROM:TO) announced by maker 1, 2, ...; repeats after the last.
+MAKER_DIRECTIONS = [
+    "KAS:BTC BTC:KAS",
+    "KAS:LN LN:KAS",
+    "KAS:BTC",
+    "BTC:KAS LN:KAS",
+    "KAS:BTC BTC:KAS KAS:LN LN:KAS",
+]
 
 
 def spread(candidates, count, offset=0):
@@ -63,7 +72,6 @@ def main():
     p.add_argument("--seeds", type=int, default=8, help="nodes the others bootstrap from")
     p.add_argument("--makers", type=int, default=15)
     p.add_argument("--takers", type=int, default=10)
-    p.add_argument("--market", default="KAS-BTC")
     p.add_argument("--batch-size", type=int, default=10, help="nodes started together (0: all at once)")
     p.add_argument("--batch-interval", type=int, default=60, help="seconds between two batches")
     p.add_argument("--jsonrpc-node", type=int, help="node whose JSON-RPC API a browser on the host can reach")
@@ -91,7 +99,7 @@ def main():
 
     out = [HEADER.format(args=f"--nodes {args.nodes} --seeds {seeds} --makers {args.makers} --takers {args.takers} "
                               f"--batch-size {args.batch_size} --batch-interval {args.batch_interval}",
-                         market=args.market, makers=args.makers, takers=args.takers)]
+                         makers=args.makers, takers=args.takers)]
     for n in range(1, args.nodes + 1):
         env = {"NODE_NAME": f"node-{n}"}
         if args.batch_size > 0 and (n - 1) // args.batch_size > 0:
@@ -116,8 +124,11 @@ def main():
             out.append(f'    ports: ["127.0.0.1:{args.jsonrpc_port}:9471"]\n')
     for kind, nodes in (("maker", maker_nodes), ("taker", taker_nodes)):
         for i, n in enumerate(nodes, 1):
+            env = f'CLIENT_NAME: "{kind}-{i}", TINI_KILL_PROCESS_GROUP: "1"'
+            if kind == "maker":
+                env += f', MAKER_DIRECTIONS: "{MAKER_DIRECTIONS[(i - 1) % len(MAKER_DIRECTIONS)]}"'
             out.append(f"  {kind}-{i}:\n    <<: *client\n    command: [\"{kind}\"]\n"
-                       f'    environment: {{ CLIENT_NAME: "{kind}-{i}" }}\n'
+                       f"    environment: {{ {env} }}\n"
                        f'    volumes: ["./runs/node-{n}:/data", "./runs/clients:/logs"]\n')
     out.append("\nvolumes:\n  seeds:\n")
 

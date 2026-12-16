@@ -1,0 +1,83 @@
+// Wire format of the maker network: every GossipSub message is one `Envelope`.
+//
+// The network carries no offers and no prices. A maker announces only that it is ONLINE, which
+// swap directions it serves and where takers reach it (`MakerOnline`), and that it went OFFLINE
+// (`MakerOffline`). Prices, amounts and negotiation happen directly between taker and maker, at
+// the maker's `swap_endpoint`.
+//
+// All makers share one GossipSub topic: `makers-online/v1`.
+//
+// The maker's key signs the exact serialized `body` bytes, so no canonical re-encoding is needed.
+
+syntax = "proto3";
+package makers.v1;
+
+// Signature scheme of `maker_pubkey`.
+enum KeyType {
+  KEY_TYPE_UNSPECIFIED = 0;
+  // 32-byte Ed25519 public key. Signature: Ed25519 (RFC 8032, strict) over `domain || body`.
+  ED25519 = 1;
+  // 32-byte x-only secp256k1 public key (e.g. the satkas node key). Signature: BIP340 Schnorr
+  // over SHA-256(`domain || body`).
+  SECP256K1_SCHNORR = 2;
+}
+
+// One swap a maker is available for, seen from the taker's side: the taker sends `from_asset`
+// and receives `to_asset`. Asset codes are 2-10 upper-case ASCII letters or digits, e.g. KAS,
+// BTC, LN. `KAS -> BTC` means "a taker can swap KAS into BTC with this maker".
+message SwapDirection {
+  string from_asset = 1;
+  string to_asset = 2;
+}
+
+// Free-form key/value capability flags of the maker (protocol versions, limits, ...).
+message Feature {
+  string key = 1;
+  string value = 2;
+}
+
+// Placeholder for a future proof of trust (proof of work, bond, attestation, identity, ...).
+// The node checks only the size limits and relays every scheme unchanged, known or not; takers
+// decide what a proof is worth. Empty in v1.
+message TrustProof {
+  string scheme = 1;  // e.g. "pow/equix", "bond/kaspa"; 1-32 printable ASCII characters
+  bytes data = 2;     // scheme-specific, at most 1024 bytes
+}
+
+// "I'm ONLINE". A newer announcement (higher `sequence`) replaces the previous one of the same
+// maker; makers re-announce before `expires_at_ms` to stay listed.
+message MakerOnline {
+  uint32 version = 1;                     // MUST be 1
+  KeyType key_type = 2;
+  bytes maker_pubkey = 3;                 // 32 bytes
+  uint64 created_at_ms = 4;               // Unix ms of this announcement
+  uint64 expires_at_ms = 5;               // Unix ms; at most created_at_ms + max TTL (180 s)
+  uint64 sequence = 6;                    // strictly increasing per maker
+  repeated SwapDirection directions = 7;  // 1-16, no duplicates
+  string swap_endpoint = 8;               // where takers reach the maker
+  repeated string contact = 9;            // optional maker node multiaddrs incl. /p2p/<peer id>, max 4
+  repeated Feature features = 10;         // max 8
+  repeated TrustProof trust_proofs = 11;  // max 4; empty until a trust scheme is defined
+}
+
+// "I'm OFFLINE": removes the maker from every node's list immediately.
+message MakerOffline {
+  uint32 version = 1;
+  KeyType key_type = 2;
+  bytes maker_pubkey = 3;
+  uint64 created_at_ms = 4;
+  uint64 sequence = 5;                    // MUST be greater than the last MakerOnline sequence
+}
+
+// body = serialized MakerOnline or MakerOffline.
+message Signed {
+  bytes body = 1;
+  bytes signature = 2;
+}
+
+message Envelope {
+  oneof kind {
+    Signed online = 1;
+    Signed offline = 2;
+  }
+}

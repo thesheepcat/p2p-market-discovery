@@ -11,7 +11,6 @@
 #   BOOTSTRAP_FROM  space-separated names of the seeds to bootstrap from (waits for one, then at
 #                   most SEED_WAIT seconds, default 60, for the others)
 #   TOR_BOOTSTRAP_TIMEOUT  seconds before a stalled tor is restarted (default 180)
-#   MARKET          market to join (default KAS-BTC)
 #   MIN_PEERS, MIN_OUTBOUND, MAX_ESTABLISHED_INCOMING   connection limits (node defaults if unset)
 #   JSONRPC_ALLOWED_ORIGINS  space-separated browser origins: enables the JSON-RPC API on the
 #                   container's loopback (127.0.0.1:9470, as the node requires) and forwards
@@ -23,7 +22,6 @@
 set -euo pipefail
 
 NAME=${NODE_NAME:?NODE_NAME is required}
-MARKET=${MARKET:-KAS-BTC}
 TOR_DIR=/var/lib/tor
 HS_DIR=$TOR_DIR/p2pnode
 SHARED=/shared
@@ -132,9 +130,6 @@ done
     [ -n "${MIN_PEERS:-}" ] && echo "min_peers = $MIN_PEERS"
     [ -n "${MIN_OUTBOUND:-}" ] && echo "min_outbound = $MIN_OUTBOUND"
     [ -n "${MAX_ESTABLISHED_INCOMING:-}" ] && echo "max_established_incoming = $MAX_ESTABLISHED_INCOMING"
-    echo
-    echo "[markets]"
-    echo "subscribe = [\"$MARKET\"]"
     echo
     echo "[log]"
     echo "level = \"${LOG_LEVEL:-info}\""

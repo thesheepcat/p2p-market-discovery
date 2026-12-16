@@ -85,7 +85,6 @@ impl Report {
                 "netem": tb.netem,
                 "min_peers": tb.min_peers,
                 "bootstrap_mode": tb.bootstrap_mode,
-                "market": tb.market,
             }),
             started_at: timestamp(),
             duration_s: 0.0,

@@ -1,12 +1,13 @@
 // satkas taker over the p2p-offers gRPC API (Unix socket).
 //
-// Keeps an order book in step with the network: reads the current books, then applies every change.
+// Keeps a live list of the makers that are ONLINE: reads the current list, then applies every
+// change. Prices and amounts are not on the network: ask a maker at its swap endpoint.
 //
 // Setup (in this folder):  npm install
-// Run (Node.js 22.18 or later runs TypeScript directly):
-//   node taker_grpc.ts --data-dir ~/.p2p-offers
+// Run (Node.js 22.18 or later runs TypeScript directly), optionally only makers serving KAS->BTC:
+//   node taker_grpc.ts --data-dir ~/.p2p-offers [--from KAS --to BTC]
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,22 +15,27 @@ import { parseArgs } from "node:util";
 import * as grpc from "@grpc/grpc-js";
 import * as protoLoader from "@grpc/proto-loader";
 
-const MARKET = "KAS-BTC";
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
 
-/** Stand-in for the satkas Orderbook: same two methods. */
-class Orderbook {
+/** The taker's view of who is online, keyed by maker public key. */
+class OnlineMakers {
   makers = new Map<string, any>();
 
-  replaceMaker(pubkey: string, swapEndpoint: string, payload: any) {
-    this.makers.set(pubkey, payload);
-    console.log(`maker ${pubkey.slice(0, 12)}… at ${swapEndpoint}: sat2kas=${JSON.stringify(payload.sat2kas)} (${this.makers.size} makers)`);
+  put(pubkey: string, swapEndpoint: string, directions: { from_asset: string; to_asset: string }[], maker: any) {
+    this.makers.set(pubkey, maker);
+    const dirs = directions.map((d) => `${d.from_asset}->${d.to_asset}`).join(", ");
+    console.log(`maker ${pubkey.slice(0, 12)}… at ${swapEndpoint}: ${dirs} (${this.makers.size} makers)`);
   }
 
-  dropMaker(pubkey: string) {
-    this.makers.delete(pubkey);
-    console.log(`maker ${pubkey.slice(0, 12)}… gone (${this.makers.size} makers)`);
+  drop(pubkey: string, reason: string) {
+    if (this.makers.delete(pubkey)) console.log(`maker ${pubkey.slice(0, 12)}… offline (${reason}) (${this.makers.size} makers)`);
   }
+}
+
+/** The cookie, if the daemon wrote one (it may run with require_cookie = false). */
+function readCookie(dataDir: string): string | undefined {
+  const path = join(dataDir, ".cookie");
+  return existsSync(path) ? readFileSync(path, "utf8").trim() : undefined;
 }
 
 function connect(dataDir: string) {
@@ -38,11 +44,13 @@ function connect(dataDir: string) {
     keepCase: true, // snake_case field names, as in the .proto files
     oneofs: true, // NodeEvent.kind names the event type
     defaults: true, // empty lists as [] rather than missing
+    enums: String, // MakerWentOffline.reason as its name
   });
   const api = grpc.loadPackageDefinition(def) as any;
-  const client = new api.offers.api.v1.OfferNode(`unix:${resolve(dataDir)}/node.sock`, grpc.credentials.createInsecure());
+  const client = new api.makers.api.v1.Node(`unix:${resolve(dataDir)}/node.sock`, grpc.credentials.createInsecure());
   const auth = new grpc.Metadata();
-  auth.set("authorization", readFileSync(join(dataDir, ".cookie"), "utf8").trim());
+  const cookie = readCookie(dataDir);
+  if (cookie) auth.set("authorization", cookie);
   return { client, auth };
 }
 
@@ -51,41 +59,47 @@ function call<T>(client: any, method: string, request: object, auth: grpc.Metada
   return new Promise((ok, fail) => client[method](request, auth, (err: Error | null, res: T) => (err ? fail(err) : ok(res))));
 }
 
-function applyBook(orderbook: Orderbook, b: any) {
-  const payload = JSON.parse(b.satkas_payload_json); // the satkas `server_ping` payload
-  orderbook.replaceMaker(b.maker_pubkey_hex, payload.swap_endpoint, payload);
+function put(online: OnlineMakers, m: any) {
+  online.put(m.maker_pubkey_hex, m.announcement.swap_endpoint, m.announcement.directions, m);
 }
 
-const { values: args } = parseArgs({ options: { "data-dir": { type: "string", default: join(homedir(), ".p2p-offers") } } });
+const { values: args } = parseArgs({
+  options: {
+    "data-dir": { type: "string", default: join(homedir(), ".p2p-offers") },
+    from: { type: "string" }, // only makers a taker can swap this asset away to
+    to: { type: "string" }, // only makers a taker can receive this asset from
+  },
+});
+// Empty fields match any asset.
+const filter = { from_asset: args.from ?? "", to_asset: args.to ?? "" };
 const { client, auth } = connect(args["data-dir"]!);
-const orderbook = new Orderbook();
+const online = new OnlineMakers();
 
-const loadBook = async () => {
-  const res: any = await call(client, "Offers", { market: MARKET }, auth);
-  for (const b of res.books) applyBook(orderbook, b);
+const load = async () => {
+  const res: any = await call(client, "OnlineMakers", { filter }, auth);
+  for (const m of res.makers) put(online, m);
 };
 
-await call(client, "Subscribe", { market: MARKET }, auth);
-// Open the event stream before reading the book, so no change is missed in between.
-const events = client.Events({ market: MARKET }, auth);
+// Open the event stream before reading the list, so no change is missed in between.
+const events = client.Events({ filter }, auth);
 events.on("data", (event: any) => {
   switch (event.kind) {
-    case "book_added":
-    case "book_updated":
-      applyBook(orderbook, event[event.kind]);
+    case "maker_online":
+    case "maker_updated":
+      put(online, event[event.kind]);
       break;
-    case "book_removed": // reason: CANCELLED, EXPIRED or EVICTED
-      orderbook.dropMaker(event.book_removed.maker_pubkey_hex);
+    case "maker_offline": // reason: ANNOUNCED, EXPIRED or EVICTED
+      online.drop(event.maker_offline.maker_pubkey_hex, event.maker_offline.reason);
       break;
-    case "lagged": // this client fell behind and missed events: reload the book
-      loadBook();
+    case "lagged": // this client fell behind and missed events: reload the list
+      load();
       break;
   }
 });
 events.on("error", (err: grpc.ServiceError) => {
   if (err.code !== grpc.status.CANCELLED) console.error("event stream:", err.details);
 });
-await loadBook();
+await load();
 process.once("SIGINT", () => {
   events.cancel();
   client.close();

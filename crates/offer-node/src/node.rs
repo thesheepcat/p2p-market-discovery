@@ -1,7 +1,7 @@
 //! `Node` and `NodeHandle`: a single tokio task owns the libp2p `Swarm`; the client talks to it
 //! only through commands (mpsc) and events (broadcast).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -25,15 +25,15 @@ use crate::clock::{Clock, SystemClock};
 use crate::config::{Config, Resolved};
 use crate::discovery::{Backoff, KnownPeers};
 use crate::error::NodeError;
-use crate::events::{MeshInfo, NodeEvent, NodeStatus, OfferEvent, PeerInfo, RemovalReason};
+use crate::events::{MakerEvent, MeshInfo, NodeEvent, NodeStatus, PeerInfo, RemovalReason};
 use crate::gossip::{self, GRAYLIST_THRESHOLD};
+use crate::maker::model::{MakerOffline, MakerOnline, StoredMaker, TOPIC, ValidMessage};
+use crate::maker::sign::MakerSigningKey;
+use crate::maker::spam::{NoSpamGuard, SpamGuard};
+use crate::maker::store::MakerStore;
+use crate::maker::validate::{Outcome, Step, ValidationError, Validator, ValidatorConfig};
 use crate::metrics::{self, NodeMetrics};
 use crate::mode::{NetworkMode, address_allowed, peer_id_of, with_peer_id, without_peer_id};
-use crate::offer::book::OfferBook;
-use crate::offer::model::{Cancel, MakerBook, StoredBook, ValidMessage, market_of_topic, validate_market};
-use crate::offer::sign::MakerSigningKey;
-use crate::offer::spam::{NoSpamGuard, SpamGuard};
-use crate::offer::validate::{Outcome, Validator, ValidatorConfig, peek_market};
 
 const EVENT_CHANNEL_CAPACITY: usize = 4096;
 const COMMAND_CHANNEL_CAPACITY: usize = 256;
@@ -77,10 +77,8 @@ impl Default for NodeOptions {
 }
 
 enum Command {
-    Subscribe(String, oneshot::Sender<Result<(), NodeError>>),
-    Unsubscribe(String, oneshot::Sender<Result<(), NodeError>>),
     Publish(Vec<u8>, oneshot::Sender<Result<(), NodeError>>),
-    Offers(String, oneshot::Sender<Vec<StoredBook>>),
+    OnlineMakers(oneshot::Sender<Vec<StoredMaker>>),
     Status(oneshot::Sender<NodeStatus>),
     Dial(Multiaddr, oneshot::Sender<Result<(), NodeError>>),
     Shutdown(oneshot::Sender<()>),
@@ -131,9 +129,9 @@ impl Node {
         }
         let contact: Vec<Multiaddr> = resolved.external.iter().map(|a| with_peer_id(a, peer_id)).collect();
 
-        let validator = Validator::new(ValidatorConfig::from_offers(resolved.mode, &config.offers), options.spam_guard);
-        let book = OfferBook::new(config.offers.max_book_entries, config.offers.max_ttl_secs * 1000)
-            .with_policy(config.offers.full_book_policy);
+        let validator = Validator::new(ValidatorConfig::from_makers(resolved.mode, &config.makers), options.spam_guard);
+        let store = MakerStore::new(config.makers.max_makers, config.makers.max_ttl_secs * 1000)
+            .with_policy(config.makers.full_store_policy);
         let known = KnownPeers::load(&resolved.data_dir.join("peers.json"), resolved.mode);
         let bootstrap: Vec<(PeerId, Multiaddr)> = resolved
             .bootstrap
@@ -163,7 +161,7 @@ impl Node {
             resolved,
             clock: options.clock.clone(),
             validator,
-            book,
+            store,
             events: events_tx.clone(),
             metrics: metrics.clone(),
             known,
@@ -173,7 +171,7 @@ impl Node {
             dial_backoff: HashMap::new(),
             dial_failures: HashMap::new(),
             blocked_until: HashMap::new(),
-            subscriptions: BTreeSet::new(),
+            subscribed: false,
             below_min_reported: false,
             next_rotation: if config.bootstrap_node {
                 None
@@ -184,8 +182,8 @@ impl Node {
             seeds: HashSet::new(),
             seed_cooldown: HashMap::new(),
         };
-        for market in config.markets.subscribe.clone() {
-            runtime.subscribe(&market)?;
+        if !runtime.resolved.bootstrap_node {
+            runtime.subscribe()?;
         }
         runtime.start_discovery();
 
@@ -220,34 +218,26 @@ impl NodeHandle {
         self.peer_id
     }
 
-    /// Joins a market topic.
-    pub async fn subscribe(&self, market: &str) -> Result<(), NodeError> {
-        self.request(|tx| Command::Subscribe(market.to_string(), tx)).await?
-    }
-
-    pub async fn unsubscribe(&self, market: &str) -> Result<(), NodeError> {
-        self.request(|tx| Command::Unsubscribe(market.to_string(), tx)).await?
-    }
-
-    /// Validates a signed envelope locally, stores it and publishes it on its market topic.
+    /// Validates a signed envelope (`MakerOnline` or `MakerOffline`) locally, stores it and
+    /// publishes it on the makers topic.
     pub async fn publish_signed(&self, envelope: Vec<u8>) -> Result<(), NodeError> {
         self.request(|tx| Command::Publish(envelope, tx)).await?
     }
 
-    /// Signs `book` with `key` (used once, not retained) and publishes it. The maker fields of
-    /// `book` are filled from the key.
-    pub async fn publish_book(&self, book: MakerBook, key: &MakerSigningKey) -> Result<(), NodeError> {
-        self.publish_signed(key.sign_book(book)).await
+    /// Signs `online` with `key` (used once, not retained) and publishes it. The maker fields of
+    /// `online` are filled from the key.
+    pub async fn publish_online(&self, online: MakerOnline, key: &MakerSigningKey) -> Result<(), NodeError> {
+        self.publish_signed(key.sign_online(online)).await
     }
 
-    /// Signs `cancel` with `key` (used once, not retained) and publishes it.
-    pub async fn cancel_book(&self, cancel: Cancel, key: &MakerSigningKey) -> Result<(), NodeError> {
-        self.publish_signed(key.sign_cancel(cancel)).await
+    /// Signs `offline` with `key` (used once, not retained) and publishes it.
+    pub async fn publish_offline(&self, offline: MakerOffline, key: &MakerSigningKey) -> Result<(), NodeError> {
+        self.publish_signed(key.sign_offline(offline)).await
     }
 
-    /// Current books of one market.
-    pub async fn offers(&self, market: &str) -> Result<Vec<StoredBook>, NodeError> {
-        self.request(|tx| Command::Offers(market.to_string(), tx)).await
+    /// Every maker currently online, as known to this node.
+    pub async fn online_makers(&self) -> Result<Vec<StoredMaker>, NodeError> {
+        self.request(Command::OnlineMakers).await
     }
 
     pub fn events(&self) -> broadcast::Receiver<NodeEvent> {
@@ -258,7 +248,7 @@ impl NodeHandle {
         self.request(Command::Status).await
     }
 
-    /// The node's own advertised addresses with `/p2p/<peer id>`, for a book's `contact` field.
+    /// The node's own advertised addresses with `/p2p/<peer id>`, for an announcement's `contact` field.
     pub fn contact_addresses(&self) -> Vec<Multiaddr> {
         self.contact.as_ref().clone()
     }
@@ -291,7 +281,7 @@ struct Runtime {
     resolved: Resolved,
     clock: Arc<dyn Clock>,
     validator: Validator,
-    book: OfferBook,
+    store: MakerStore,
     events: broadcast::Sender<NodeEvent>,
     metrics: NodeMetrics,
     known: KnownPeers,
@@ -301,7 +291,8 @@ struct Runtime {
     dial_backoff: HashMap<PeerId, Backoff>,
     dial_failures: HashMap<PeerId, u32>,
     blocked_until: HashMap<PeerId, Instant>,
-    subscriptions: BTreeSet<String>,
+    /// Joined the makers topic (every node except a bootstrap node).
+    subscribed: bool,
     below_min_reported: bool,
     /// When the next outbound rotation is due (`None`: rotation off).
     next_rotation: Option<Instant>,
@@ -374,21 +365,11 @@ impl Runtime {
 
     fn on_command(&mut self, cmd: Command) {
         match cmd {
-            Command::Subscribe(market, reply) => {
-                let _ = reply.send(self.subscribe(&market));
-            }
-            Command::Unsubscribe(market, reply) => {
-                let r = validate_market(&market).map_err(|e| NodeError::InvalidMarket(e.to_string())).map(|_| {
-                    self.swarm.behaviour_mut().gossipsub.unsubscribe(&gossip::topic(&market));
-                    self.subscriptions.remove(&market);
-                });
-                let _ = reply.send(r);
-            }
             Command::Publish(envelope, reply) => {
                 let _ = reply.send(self.publish(envelope));
             }
-            Command::Offers(market, reply) => {
-                let _ = reply.send(self.book.market(&market));
+            Command::OnlineMakers(reply) => {
+                let _ = reply.send(self.store.all());
             }
             Command::Status(reply) => {
                 let _ = reply.send(self.status());
@@ -405,26 +386,21 @@ impl Runtime {
         }
     }
 
-    fn subscribe(&mut self, market: &str) -> Result<(), NodeError> {
-        if self.resolved.bootstrap_node {
-            return Err(NodeError::Config(crate::error::ConfigError::Invalid {
-                field: "bootstrap_node".into(),
-                reason: "a bootstrap node joins no market".into(),
-            }));
-        }
-        validate_market(market).map_err(|e| NodeError::InvalidMarket(e.to_string()))?;
-        let topic = gossip::topic(market);
+    fn subscribe(&mut self) -> Result<(), NodeError> {
+        let topic = gossip::topic();
         let gs = &mut self.swarm.behaviour_mut().gossipsub;
-        gs.subscribe(&topic).map_err(|e| NodeError::InvalidMarket(format!("{market}: {e:?}")))?;
+        gs.subscribe(&topic).map_err(|e| NodeError::Publish(format!("cannot join {TOPIC}: {e:?}")))?;
         let _ = gs.set_topic_params(topic, gossip::topic_score_params());
-        self.subscriptions.insert(market.to_string());
+        self.subscribed = true;
         Ok(())
     }
 
     fn publish(&mut self, envelope: Vec<u8>) -> Result<(), NodeError> {
+        if !self.subscribed {
+            return Err(NodeError::BootstrapNode);
+        }
         let now = self.now_ms();
-        let market = peek_market(&envelope).map_err(NodeError::Validation)?;
-        let valid = match self.validator.validate(&market, &envelope, &self.book, now) {
+        let valid = match self.validator.validate(&envelope, &self.store, now) {
             Ok(v) => v,
             Err(e) => {
                 self.metrics.published("invalid");
@@ -432,22 +408,19 @@ impl Runtime {
             }
         };
         self.apply(valid, now);
-        match self.swarm.behaviour_mut().gossipsub.publish(gossip::topic(&market), envelope) {
+        match self.swarm.behaviour_mut().gossipsub.publish(gossip::topic(), envelope) {
             Ok(_) | Err(PublishError::Duplicate) => {
                 self.metrics.published("ok");
                 Ok(())
             }
             Err(PublishError::NoPeersSubscribedToTopic) | Err(PublishError::AllQueuesFull(_)) => {
                 self.metrics.published("insufficient_peers");
-                self.emit(NodeEvent::PublishFailed {
-                    market: market.clone(),
-                    reason: "no peers subscribed to the market".into(),
-                });
-                Err(NodeError::InsufficientPeers(market))
+                self.emit(NodeEvent::PublishFailed { reason: "no peers on the makers topic".into() });
+                Err(NodeError::InsufficientPeers)
             }
             Err(e) => {
                 self.metrics.published("error");
-                self.emit(NodeEvent::PublishFailed { market, reason: e.to_string() });
+                self.emit(NodeEvent::PublishFailed { reason: e.to_string() });
                 Err(NodeError::Publish(e.to_string()))
             }
         }
@@ -455,18 +428,11 @@ impl Runtime {
 
     fn status(&mut self) -> NodeStatus {
         let gs = &self.swarm.behaviour().gossipsub;
-        let mesh = self
-            .subscriptions
-            .iter()
-            .map(|m| {
-                let hash = gossip::topic(m).hash();
-                MeshInfo {
-                    market: m.clone(),
-                    mesh_peers: gs.mesh_peers(&hash).count(),
-                    topic_peers: gs.all_peers().filter(|(_, topics)| topics.contains(&&hash)).count(),
-                }
-            })
-            .collect();
+        let hash = gossip::topic().hash();
+        let mesh = MeshInfo {
+            mesh_peers: gs.mesh_peers(&hash).count(),
+            topic_peers: gs.all_peers().filter(|(_, topics)| topics.contains(&&hash)).count(),
+        };
         let peers = self
             .connections
             .iter()
@@ -486,26 +452,22 @@ impl Runtime {
             outbound_peers: self.connections.values().filter(|c| c.outbound).count(),
             listen_addresses: self.swarm.listeners().cloned().collect(),
             external_addresses: self.swarm.external_addresses().cloned().collect(),
-            subscriptions: self.subscriptions.iter().cloned().collect(),
             mesh,
-            book_entries: self.book.len(),
-            book_per_market: self.book.market_sizes(),
+            online_makers: self.store.len(),
             known_peers: self.known.len(),
             routing_table_peers,
             peers,
         }
     }
 
-    // ---- offers ------------------------------------------------------------------------------
+    // ---- maker announcements -----------------------------------------------------------------
 
     fn on_gossip_message(&mut self, source: PeerId, id: gossipsub::MessageId, message: gossipsub::Message) {
         let now = self.now_ms();
-        let result = match market_of_topic(message.topic.as_str()) {
-            Some(market) => self.validator.validate(market, &message.data, &self.book, now),
-            None => Err(crate::offer::validate::ValidationError {
-                step: crate::offer::validate::Step::Market,
-                reason: format!("unknown topic {}", message.topic),
-            }),
+        let result = if message.topic.as_str() == TOPIC {
+            self.validator.validate(&message.data, &self.store, now)
+        } else {
+            Err(ValidationError::new(Step::Decode, format!("unknown topic {}", message.topic)))
         };
         let gs = &mut self.swarm.behaviour_mut().gossipsub;
         match result {
@@ -527,32 +489,32 @@ impl Runtime {
     }
 
     fn apply(&mut self, valid: ValidMessage, now: u64) {
-        let events = self.book.apply(valid, now);
+        let events = self.store.apply(valid, now);
         if events.is_empty() {
             return;
         }
-        self.metrics.set_book_entries(self.book.len());
+        self.metrics.set_online_makers(self.store.len());
         for event in events {
-            self.metrics.book_event(match &event {
-                OfferEvent::Added(_) => "added",
-                OfferEvent::Updated(_) => "updated",
-                OfferEvent::Removed { reason: RemovalReason::Cancelled, .. } => "cancelled",
-                OfferEvent::Removed { reason: RemovalReason::Evicted, .. } => "evicted",
-                OfferEvent::Removed { reason: RemovalReason::Expired, .. } => "expired",
+            self.metrics.maker_event(match &event {
+                MakerEvent::Online(_) => "online",
+                MakerEvent::Updated(_) => "updated",
+                MakerEvent::Offline { reason: RemovalReason::Announced, .. } => "offline_announced",
+                MakerEvent::Offline { reason: RemovalReason::Evicted, .. } => "evicted",
+                MakerEvent::Offline { reason: RemovalReason::Expired, .. } => "expired",
             });
-            self.emit(NodeEvent::Offer(event));
+            self.emit(NodeEvent::Maker(event));
         }
     }
 
     fn expire(&mut self) {
-        let events = self.book.expire(self.now_ms());
+        let events = self.store.expire(self.now_ms());
         if events.is_empty() {
             return;
         }
-        self.metrics.set_book_entries(self.book.len());
+        self.metrics.set_online_makers(self.store.len());
         for e in events {
-            self.metrics.book_event("expired");
-            self.emit(NodeEvent::Offer(e));
+            self.metrics.maker_event("expired");
+            self.emit(NodeEvent::Maker(e));
         }
     }
 
@@ -718,7 +680,7 @@ impl Runtime {
     /// Outbound peer rotation: every `rotation_interval` (±25 %), one outbound peer connected for
     /// at least [`ROTATION_MIN_AGE`] (or the interval, if shorter) is replaced by a random peer from the Kademlia routing table.
     /// Peers outside every GossipSub mesh go first, lowest score first, so peers that deliver
-    /// offers well stay longest; but any outbound peer can be rotated out eventually, so an
+    /// announcements well stay longest; but any outbound peer can be rotated out eventually, so an
     /// attacker who once took the outbound slots does not keep them forever. The replacement is
     /// dialed first and the old peer dropped only once it is connected, so the node never goes
     /// below `min_outbound` because of a rotation.

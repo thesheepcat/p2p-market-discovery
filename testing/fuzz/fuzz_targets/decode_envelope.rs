@@ -1,22 +1,20 @@
-//! Envelope, MakerBook and Cancel decoding must never panic on arbitrary bytes.
+//! Envelope, MakerOnline and MakerOffline decoding must never panic on arbitrary bytes.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use offer_node::offer::model::{Cancel, Envelope, MakerBook, envelope};
-use offer_node::offer::validate::peek_market;
+use offer_node::maker::model::{Envelope, MakerOffline, MakerOnline, envelope};
 use prost::Message;
 
 fuzz_target!(|data: &[u8]| {
-    let _ = peek_market(data);
-    let _ = MakerBook::decode(data);
-    let _ = Cancel::decode(data);
+    let _ = MakerOnline::decode(data);
+    let _ = MakerOffline::decode(data);
     if let Ok(env) = Envelope::decode(data) {
         match env.kind {
-            Some(envelope::Kind::Book(s)) => {
-                let _ = MakerBook::decode(s.body.as_slice());
+            Some(envelope::Kind::Online(s)) => {
+                let _ = MakerOnline::decode(s.body.as_slice());
             }
-            Some(envelope::Kind::Cancel(s)) => {
-                let _ = Cancel::decode(s.body.as_slice());
+            Some(envelope::Kind::Offline(s)) => {
+                let _ = MakerOffline::decode(s.body.as_slice());
             }
             None => {}
         }

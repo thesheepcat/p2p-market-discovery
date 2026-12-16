@@ -10,12 +10,12 @@ use prost::Message as _;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use super::model::{Cancel, Envelope, KeyType, MakerBook, MakerId, Signed, envelope};
+use super::model::{Envelope, KeyType, MakerId, MakerOffline, MakerOnline, Signed, envelope};
 
-/// Domain prefix of a signed `MakerBook` body.
-pub const BOOK_DOMAIN: &[u8] = b"p2p-offers/v1/book\0";
-/// Domain prefix of a signed `Cancel` body.
-pub const CANCEL_DOMAIN: &[u8] = b"p2p-offers/v1/cancel\0";
+/// Domain prefix of a signed `MakerOnline` body.
+pub const ONLINE_DOMAIN: &[u8] = b"makers-online/v1/online\0";
+/// Domain prefix of a signed `MakerOffline` body.
+pub const OFFLINE_DOMAIN: &[u8] = b"makers-online/v1/offline\0";
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum SignatureError {
@@ -32,15 +32,15 @@ pub enum SignatureError {
 /// Which kind of body is signed; selects the domain prefix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BodyKind {
-    Book,
-    Cancel,
+    Online,
+    Offline,
 }
 
 impl BodyKind {
     pub fn domain(self) -> &'static [u8] {
         match self {
-            BodyKind::Book => BOOK_DOMAIN,
-            BodyKind::Cancel => CANCEL_DOMAIN,
+            BodyKind::Online => ONLINE_DOMAIN,
+            BodyKind::Offline => OFFLINE_DOMAIN,
         }
     }
 }
@@ -132,24 +132,24 @@ impl MakerSigningKey {
         }
     }
 
-    /// Fills the maker fields of `book` from this key, signs it and returns the encoded envelope.
-    pub fn sign_book(&self, mut book: MakerBook) -> Vec<u8> {
+    /// Fills the maker fields of `online` from this key, signs it and returns the encoded envelope.
+    pub fn sign_online(&self, mut online: MakerOnline) -> Vec<u8> {
         let id = self.maker_id();
-        book.key_type = id.key_type as i32;
-        book.maker_pubkey = id.pubkey.to_vec();
-        let body = book.encode_to_vec();
-        let signature = self.sign(BodyKind::Book, &body);
-        Envelope { kind: Some(envelope::Kind::Book(Signed { body, signature })) }.encode_to_vec()
+        online.key_type = id.key_type as i32;
+        online.maker_pubkey = id.pubkey.to_vec();
+        let body = online.encode_to_vec();
+        let signature = self.sign(BodyKind::Online, &body);
+        Envelope { kind: Some(envelope::Kind::Online(Signed { body, signature })) }.encode_to_vec()
     }
 
-    /// Fills the maker fields of `cancel` from this key, signs it and returns the encoded envelope.
-    pub fn sign_cancel(&self, mut cancel: Cancel) -> Vec<u8> {
+    /// Fills the maker fields of `offline` from this key, signs it and returns the encoded envelope.
+    pub fn sign_offline(&self, mut offline: MakerOffline) -> Vec<u8> {
         let id = self.maker_id();
-        cancel.key_type = id.key_type as i32;
-        cancel.maker_pubkey = id.pubkey.to_vec();
-        let body = cancel.encode_to_vec();
-        let signature = self.sign(BodyKind::Cancel, &body);
-        Envelope { kind: Some(envelope::Kind::Cancel(Signed { body, signature })) }.encode_to_vec()
+        offline.key_type = id.key_type as i32;
+        offline.maker_pubkey = id.pubkey.to_vec();
+        let body = offline.encode_to_vec();
+        let signature = self.sign(BodyKind::Offline, &body);
+        Envelope { kind: Some(envelope::Kind::Offline(Signed { body, signature })) }.encode_to_vec()
     }
 }
 
@@ -168,14 +168,14 @@ mod tests {
         for kt in [KeyType::Ed25519, KeyType::Secp256k1Schnorr] {
             let key = MakerSigningKey::generate(kt);
             let id = key.maker_id();
-            let sig = key.sign(BodyKind::Book, b"hello");
-            assert_eq!(verify(&id, BodyKind::Book, b"hello", &sig), Ok(()));
+            let sig = key.sign(BodyKind::Online, b"hello");
+            assert_eq!(verify(&id, BodyKind::Online, b"hello", &sig), Ok(()));
             // Wrong domain, wrong body, wrong key.
-            assert_eq!(verify(&id, BodyKind::Cancel, b"hello", &sig), Err(SignatureError::Invalid));
-            assert_eq!(verify(&id, BodyKind::Book, b"hellO", &sig), Err(SignatureError::Invalid));
+            assert_eq!(verify(&id, BodyKind::Offline, b"hello", &sig), Err(SignatureError::Invalid));
+            assert_eq!(verify(&id, BodyKind::Online, b"hellO", &sig), Err(SignatureError::Invalid));
             let other = MakerSigningKey::generate(kt).maker_id();
-            assert_eq!(verify(&other, BodyKind::Book, b"hello", &sig), Err(SignatureError::Invalid));
-            assert_eq!(verify(&id, BodyKind::Book, b"hello", &sig[..10]), Err(SignatureError::BadSignature));
+            assert_eq!(verify(&other, BodyKind::Online, b"hello", &sig), Err(SignatureError::Invalid));
+            assert_eq!(verify(&id, BodyKind::Online, b"hello", &sig[..10]), Err(SignatureError::BadSignature));
         }
     }
 
@@ -187,9 +187,9 @@ mod tests {
         let secret: [u8; 32] = [0x42; 32];
         let sk = k256::schnorr::SigningKey::from_slice(&secret).unwrap();
         let body = b"body bytes";
-        let digest = secp256k1_digest(BodyKind::Book, body);
+        let digest = secp256k1_digest(BodyKind::Online, body);
         let sig: k256::schnorr::Signature = sk.sign_prehash(&digest).unwrap();
         let id = MakerSigningKey::secp256k1_from_bytes(&secret).unwrap().maker_id();
-        assert_eq!(verify(&id, BodyKind::Book, body, &sig.to_bytes()), Ok(()));
+        assert_eq!(verify(&id, BodyKind::Online, body, &sig.to_bytes()), Ok(()));
     }
 }
