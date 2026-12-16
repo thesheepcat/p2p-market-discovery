@@ -3,8 +3,8 @@
 
 Every --interval seconds it checks the three things the test is about:
 
-- makers: each maker container keeps announcing "I'm ONLINE" (its last `published online` line is
-  recent) and its announcement is live on the network. A maker whose last line is `published offline`
+- makers: each maker container (the Python example, or a p2p-market-announcer with JSON logs)
+  keeps announcing "I'm ONLINE" (its last `published online` line is recent) and its announcement is live on the network. A maker whose last line is `published offline`
   (stopped with `docker compose stop`) is not expected;
 - nodes: every node lists every live maker, fresh (announced within --fresh-secs), at the maker's
   latest sequence and with exactly the swap directions the maker announced, read over each node's
@@ -39,6 +39,28 @@ LINE = re.compile(r"^(\S+) (.*)$")
 TAKER_UPDATE = re.compile(r"^maker ([0-9a-f]{12})… at (\S+): (.*) \(\d+ makers\)$")
 TAKER_OFFLINE = re.compile(r"^maker ([0-9a-f]{12})… offline \((\w+)\)")
 MAKER_SERVING = re.compile(r"^maker ([0-9a-f]{12})… serving (.*)$")
+
+
+def announcer_line(text: str):
+    """A p2p-market-announcer log line (JSON) in the Python maker's terms: ("serving", prefix,
+    directions), ("published online",), ("published offline",), ("publish online failed",), or
+    None."""
+    if not text.startswith("{"):
+        return None
+    try:
+        fields = json.loads(text).get("fields", {})
+    except ValueError:
+        return None
+    message = fields.get("message", "")
+    if message == "starting" and "maker" in fields:
+        return ("serving", fields["maker"].split(":", 1)[-1][:12], fields.get("directions", ""))
+    if message in ("maker announced online", "maker announcement refreshed"):
+        return ("published online",)
+    if message == "maker announced offline":
+        return ("published offline",)
+    if message.startswith("announcing the maker online failed"):
+        return ("publish online failed",)
+    return None
 
 
 def now_ms() -> int:
@@ -110,6 +132,13 @@ class Makers:
             name = os.path.basename(path)[:-4]
             tail = self.tails.setdefault(name, LogTail(path))
             for ts, text in tail.new_lines():
+                # A p2p-market-announcer maker logs JSON; translate it to the Python maker's lines.
+                parsed = announcer_line(text)
+                if parsed and parsed[0] == "serving":
+                    self.directions[parsed[1]] = parsed[2]
+                    continue
+                if parsed:
+                    text = parsed[0]
                 m = MAKER_SERVING.match(text)
                 if m:
                     self.directions[m.group(1)] = m.group(2)

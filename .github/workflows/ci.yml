@@ -80,7 +80,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@nightly
       - run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
       - run: cargo install cargo-fuzz --locked
+      # cargo-fuzz looks for <repository root>/fuzz unless told where the fuzz crate is.
       - run: |
-          cd testing/fuzz
-          cargo fuzz run decode_envelope -- -max_total_time=120
-          cargo fuzz run validate -- -max_total_time=120
+          cargo fuzz run --fuzz-dir testing/fuzz decode_envelope -- -max_total_time=120
+          cargo fuzz run --fuzz-dir testing/fuzz validate -- -max_total_time=120

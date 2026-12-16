@@ -19,6 +19,8 @@ The taker asks the maker for a quote and swaps directly at the maker's swap endp
 
 The maker signs its announcements itself with its satkas node key and hands the daemon only the signed bytes, so the key never leaves satkas. The daemon checks every message, forwards it to the network, and keeps the current list of online makers in memory for local takers.
 
+This guide covers a maker integrated with the network. A maker that should stay entirely separate from it can instead run [p2p-market-announcer](../p2p-market-announcer/README.md) next to the daemon. That daemon holds the maker key and a static description of the maker, and announces it on the maker's behalf, so satkas needs no code for the maker side. Takers always integrate as described here.
+
 Working examples for every combination are in [`examples/`](examples/):
 
 | | gRPC | JSON-RPC |
@@ -297,7 +299,7 @@ The examples need a running daemon with at least one peer, since a node without 
 Run them from the repository root unless noted:
 
 - The Python examples use `~/.p2p-market-discovery` and the JSON-RPC ones `ws://127.0.0.1:9470`; change these with `--data-dir` and `--url`.
-- The makers take `--secret-hex` (the 32-byte satkas node key in hex; a random key when left out), `--swap-endpoint` and `--direction FROM:TO`. `--direction` can be repeated and defaults to `KAS:BTC` and `BTC:KAS`.
+- The makers take `--secret-hex` (the 32-byte satkas node key in hex; a random key when left out), `--swap-endpoint` and `--swap-type`. `--swap-type` takes the satkas swap types `kas2btc`, `btc2kas`, `kas2sat` and `sat2kas`, each announced as satkas announces it: `kas2btc` as KAS → BTC, `kas2sat` as KAS → LN. It can be repeated and defaults to `kas2btc` and `btc2kas`.
 - The takers take an optional `--from` / `--to` direction filter.
 - Stop a maker with Ctrl+C (or SIGTERM) to send its `MakerOffline`.
 
@@ -311,7 +313,7 @@ python -m grpc_tools.protoc -I proto -I crates/discovery-node/proto \
     proto/api.proto crates/discovery-node/proto/makers.proto
 
 python satkas-integration/examples/python/taker_grpc.py --from KAS
-python satkas-integration/examples/python/maker_jsonrpc.py --swap-endpoint swap.example.com --direction KAS:BTC --direction KAS:LN
+python satkas-integration/examples/python/maker_jsonrpc.py --swap-endpoint swap.example.com --swap-type kas2btc --swap-type kas2sat
 ```
 
 **TypeScript** (Node.js 22.18 or later, which runs `.ts` files directly):
@@ -320,7 +322,7 @@ python satkas-integration/examples/python/maker_jsonrpc.py --swap-endpoint swap.
 cd satkas-integration/examples/typescript
 npm install
 node taker_jsonrpc.ts
-node maker_grpc.ts --swap-endpoint swap.example.com --direction KAS:BTC
+node maker_grpc.ts --swap-endpoint swap.example.com --swap-type kas2btc
 npm run check        # type-check with tsc
 ```
 

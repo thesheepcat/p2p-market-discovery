@@ -1,6 +1,6 @@
 [package]
 name = "discovery-integration-tests"
-description = "Integration tests of discovery-node (multi-node, Tor mode, misbehaviour, bootstrap node) and p2p-market-discovery (API)"
+description = "Integration tests of discovery-node (multi-node, Tor mode, misbehaviour, bootstrap node) p2p-market-discovery (API) and p2p-market-announcer"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,6 +15,7 @@ hex.workspace = true
 
 [dev-dependencies]
 p2p-market-discovery = { path = "../.." }
+p2p-market-announcer = { path = "../../p2p-market-announcer" }
 tokio.workspace = true
 futures.workspace = true
 libp2p.workspace = true

@@ -151,7 +151,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 The fuzz targets in `testing/fuzz` (message decoding and validation) need a nightly toolchain and `cargo install cargo-fuzz`:
 
 ```sh
-cd testing/fuzz && cargo fuzz run decode_envelope -- -max_total_time=120
+cargo +nightly fuzz run --fuzz-dir testing/fuzz decode_envelope -- -max_total_time=120   # from the repository root
 ```
 
 ## Extended tests
@@ -211,6 +211,15 @@ A satkas maker or taker talks to its local daemon through one of two APIs: gRPC 
 | Both | `Status`, `ContactAddresses`, `Metrics` | `status`, `contactAddresses`, `metrics` |
 
 [satkas-integration/SATKAS_INTEGRATION.md](satkas-integration/SATKAS_INTEGRATION.md) is the full reference: both APIs for makers and takers, the message format and its rules, signing, errors, and standalone Python and TypeScript examples for every combination in [satkas-integration/examples](satkas-integration/examples/).
+
+## Standalone maker: p2p-market-announcer
+
+A maker that should not touch the peer-to-peer network at all can leave announcing to [p2p-market-announcer](p2p-market-announcer/README.md), a separate daemon in this repo. It holds the maker key and a static description of the maker (satkas swap types, swap endpoint, features), publishes a fresh `MakerOnline` every minute through a `p2p-market-discovery` daemon's JSON-RPC API, and announces the maker offline when it stops. The maker's swap daemon then only has to be reachable at its `swap_endpoint`.
+
+```sh
+cargo build --release -p p2p-market-announcer
+./target/release/p2p-market-announcer --config announcer.toml check   # then run without `check`
+```
 
 ## Metrics
 

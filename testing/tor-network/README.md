@@ -3,7 +3,18 @@
 A network of `p2p-market-discovery` nodes on the public Tor network, with makers and takers built from the unchanged Python gRPC examples in [satkas-integration/examples/python](../../satkas-integration/examples/python), and a monitor that checks maker announcements keep flowing.
 
 - **Nodes:** one container per node, each with its own `tor` (SOCKS proxy and hidden service) and its own `p2p-market-discovery` daemon in Tor mode. The first `--seeds` nodes are seeds; every other node bootstraps from two of them.
-- **Makers:** `maker_grpc.py`, each on its own node, announcing "I'm ONLINE" every 60 s with its node's onion address as swap endpoint and its own set of swap directions: maker 1 `KAS→BTC, BTC→KAS`, maker 2 `KAS→LN, LN→KAS`, maker 3 `KAS→BTC`, maker 4 `BTC→KAS, LN→KAS`, maker 5 all four, then again from maker 1. `docker compose stop maker-<n>` makes it announce "I'm OFFLINE".
+- **Makers:** `maker_grpc.py`, each on its own node, announcing "I'm ONLINE" every 60 s with its node's onion address as swap endpoint and its own set of satkas swap types: maker 1 `kas2btc btc2kas`, maker 2 `kas2sat sat2kas`, maker 3 `kas2btc`, maker 4 `btc2kas sat2kas`, maker 5 all four, then again from maker 1. Each is announced as satkas announces it (`kas2btc` as KAS→BTC, `kas2sat` as KAS→LN). `docker compose stop maker-<n>` makes it announce "I'm OFFLINE".
+- **Makers with `--maker-kind announcer`:** [p2p-market-announcer](../../p2p-market-announcer/README.md) daemons instead, as a maker kept off the network would run them. Each one runs in its own container that shares its node's network namespace (`network_mode: service:node-<n>`), so it reaches the node's loopback-only JSON-RPC API as on the node's host. Each has its own configuration, from `ANNOUNCER_MAKERS` in `generate.py`:
+
+  | Maker | Key | Refresh / TTL | Swap endpoint | Extras |
+  | --- | --- | --- | --- | --- |
+  | 1 | secp256k1 | 60 s / 180 s | `http://<onion>:8080` | 1 feature |
+  | 2 | ed25519 | 30 s / 90 s | `http://<onion>:9000/swap` | 2 features |
+  | 3 | secp256k1 | 20 s / 60 s | `<onion>` (no scheme) | its node as `contact`, 2 s retry |
+  | 4 | ed25519 | 45 s / 120 s | `https://<onion>/api/v2` | 2 features |
+  | 5 | secp256k1 | 60 s / 150 s | `http://<onion>:8080` | 3 features, its node as `contact` |
+
+  `generate.py` writes each maker's `announcer.toml` to `runs/makers/maker-<i>/`. The key is made on the maker's first start and kept in `key.env` in the same folder, so a maker keeps its identity across runs. Swap types follow the same rotation as the Python makers.
 - **Takers:** `taker_grpc.py`, each on its own node, logging every maker that comes online, refreshes or goes offline.
 - **Monitor:** every 30 s it reads every node's list of online makers over gRPC and the maker and taker logs.
 
@@ -27,7 +38,7 @@ docker compose down -v
 
 `docker compose up -d` without service names starts everything at once; makers and takers then wait for their node and start as soon as it is up.
 
-`generate.py` options: `--nodes` (100), `--seeds` (8), `--makers` (15), `--takers` (10), `--batch-size` (10, 0 for all at once), `--batch-interval` (60 s), and `--jsonrpc-node`, `--jsonrpc-port` (9470), `--allowed-origin`, `--no-cookie` (next section).
+`generate.py` options: `--nodes` (100), `--seeds` (8), `--makers` (15), `--takers` (10), `--maker-kind` (`example` or `announcer`), `--batch-size` (10, 0 for all at once), `--batch-interval` (60 s), and `--jsonrpc-node`, `--jsonrpc-port` (9470), `--allowed-origin`, `--no-cookie` (next section).
 
 ## Connecting a local app to a node
 

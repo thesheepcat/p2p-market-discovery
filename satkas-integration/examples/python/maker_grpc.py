@@ -15,7 +15,7 @@ Setup, from the repository root:
 Run:
     python satkas-integration/examples/python/maker_grpc.py --data-dir ~/.p2p-market-discovery \\
         --secret-hex <satkas node key> --swap-endpoint <where takers reach the swap server> \\
-        --direction KAS:BTC --direction BTC:KAS
+        --swap-type kas2btc --swap-type btc2kas
 """
 import argparse
 import asyncio
@@ -44,6 +44,17 @@ OFFLINE_DOMAIN = b"makers-online/v1/offline\0"
 def sign(secret: bytes, domain: bytes, body: bytes) -> bytes:
     """BIP340 Schnorr signature over SHA-256(domain || body), with the satkas node key."""
     return PrivateKey(secret).sign_schnorr(hashlib.sha256(domain + body).digest())
+
+
+# satkas swap type -> network swap direction (from_asset, to_asset), seen from the taker's side:
+# kas2btc means "a taker swaps KAS into BTC with this maker". The same table as satkas
+# (satkas/core/p2p/discovery_client.py). LN is the asset code for Lightning.
+SWAP_TYPE_DIRECTION = {
+    "kas2btc": ("KAS", "BTC"),
+    "btc2kas": ("BTC", "KAS"),
+    "kas2sat": ("KAS", "LN"),
+    "sat2kas": ("LN", "KAS"),
+}
 
 
 def signed_online(secret: bytes, swap_endpoint: str, directions: list, features: dict) -> bytes:
@@ -105,7 +116,7 @@ async def publish(stub, auth, envelope: bytes, what: str) -> None:
 
 async def main(args) -> None:
     secret = bytes.fromhex(args.secret_hex) if args.secret_hex else os.urandom(32)
-    directions = [tuple(d.split(":", 1)) for d in args.direction or ["KAS:BTC", "BTC:KAS"]]
+    directions = [SWAP_TYPE_DIRECTION[t] for t in dict.fromkeys(args.swap_type or ["kas2btc", "btc2kas"])]
     stub, auth = connect(args.data_dir)
     stopping = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -126,6 +137,6 @@ if __name__ == "__main__":
     p.add_argument("--data-dir", default=os.path.expanduser("~/.p2p-market-discovery"))
     p.add_argument("--secret-hex", help="32-byte secp256k1 secret key, hex (default: a random key)")
     p.add_argument("--swap-endpoint", required=True)
-    p.add_argument("--direction", action="append", metavar="FROM:TO",
-                   help="swap direction served, taker's side, e.g. KAS:BTC (repeatable; default KAS:BTC and BTC:KAS)")
+    p.add_argument("--swap-type", action="append", choices=list(SWAP_TYPE_DIRECTION),
+                   help="satkas swap type served (repeatable; default kas2btc and btc2kas)")
     asyncio.run(main(p.parse_args()))

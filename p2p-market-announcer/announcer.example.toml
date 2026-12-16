@@ -1,0 +1,41 @@
+# p2p-market-announcer configuration. This file holds the maker's secret key: keep it readable
+# only by its owner (`chmod 600`), or leave secret_key_hex out and set
+# P2P_MARKET_ANNOUNCER__MAKER__SECRET_KEY_HEX in the environment instead.
+# Any value can be overridden the same way: P2P_MARKET_ANNOUNCER__<SECTION>__<KEY>.
+
+[discovery]
+# JSON-RPC endpoint of the p2p-market-discovery daemon that publishes the announcements
+# (`[jsonrpc] enabled = true` in its node.toml). It listens on loopback only, so run the announcer
+# on the same host.
+url         = "http://127.0.0.1:9470"
+# The daemon's cookie, <data_dir>/.cookie; read again before every request. Leave it out if the
+# daemon runs with `[api] require_cookie = false`.
+cookie_file = "~/.p2p-market-discovery/.cookie"
+# request_timeout_secs = 10
+
+[maker]
+key_type       = "secp256k1"   # or "ed25519"; `p2p-market-announcer generate-key` makes a new key
+secret_key_hex = "<64 hex characters>"
+# satkas swap types served: kas2btc, btc2kas, kas2sat, sat2kas. Each is announced as a swap
+# direction from the taker's side, as satkas does: kas2btc as KAS->BTC ("a taker swaps KAS into
+# BTC with this maker"), kas2sat as KAS->LN.
+swap_types     = ["kas2btc", "btc2kas"]
+# Where takers reach the maker's swap daemon: a v3 onion host on a tor network, anything else on a
+# clearnet one. Required unless `contact` is set.
+swap_endpoint  = "http://<56 characters>.onion:8080"
+# Optional: multiaddrs of the maker's own p2p node, each ending with /p2p/<peer id> (at most 4).
+contact        = []
+
+# Optional capability flags, at most 8.
+[maker.features]
+# proto = "2"
+
+[announce]
+refresh_secs = 60    # a new announcement this often (at least 10)
+ttl_secs     = 180   # each one is valid this long (at most 180, more than refresh_secs)
+# retry_secs           = 5    # retry delay while the daemon is unreachable or has no peers
+# offline_timeout_secs = 10   # how long to keep trying to announce the maker offline on shutdown
+
+[log]
+level  = "info"
+format = "text"      # or "json"

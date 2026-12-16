@@ -4,7 +4,7 @@
 Every node is a container with its own tor and hidden service on the public Tor network. The first
 --seeds nodes are seeds; every other node bootstraps from two of them. Makers and takers (the
 Python gRPC examples) run in their own containers, each attached to one node, spread across the
-non-seed nodes; each maker announces "I'm ONLINE" with its own set of swap directions. Nodes start in batches (--batch-size every --batch-interval seconds, seeds
+non-seed nodes; each maker announces "I'm ONLINE" with its own set of satkas swap types. Nodes start in batches (--batch-size every --batch-interval seconds, seeds
 first), since every tor's bootstrap is CPU-heavy. A monitor checks that makers keep announcing, every node lists every
 online maker with the directions it announced, and takers keep receiving the updates.
 
@@ -50,14 +50,58 @@ services:
 """
 
 
-# Swap directions (taker's side, FROM:TO) announced by maker 1, 2, ...; repeats after the last.
-MAKER_DIRECTIONS = [
-    "KAS:BTC BTC:KAS",
-    "KAS:LN LN:KAS",
-    "KAS:BTC",
-    "BTC:KAS LN:KAS",
-    "KAS:BTC BTC:KAS KAS:LN LN:KAS",
+# satkas swap types served by maker 1, 2, ...; repeats after the last.
+MAKER_SWAP_TYPES = [
+    "kas2btc btc2kas",
+    "kas2sat sat2kas",
+    "kas2btc",
+    "btc2kas sat2kas",
+    "kas2btc btc2kas kas2sat sat2kas",
 ]
+
+
+# Configurations of p2p-market-announcer makers (--maker-kind announcer), maker 1, 2, ...; repeats
+# after the last. ONION and PEER_ID are filled in by run-announcer.sh with the node's onion label
+# and peer id. Refresh intervals stay below the monitor's 90 s freshness window.
+ANNOUNCER_MAKERS = [
+    {"key_type": "secp256k1", "swap_endpoint": "http://ONION.onion:8080", "refresh": 60, "ttl": 180,
+     "features": {"proto": "2"}},
+    {"key_type": "ed25519", "swap_endpoint": "http://ONION.onion:9000/swap", "refresh": 30, "ttl": 90,
+     "features": {"proto": "2", "min_kas": "100"}},
+    {"key_type": "secp256k1", "swap_endpoint": "ONION.onion", "refresh": 20, "ttl": 60, "retry": 2,
+     "contact": True},
+    {"key_type": "ed25519", "swap_endpoint": "https://ONION.onion/api/v2", "refresh": 45, "ttl": 120,
+     "features": {"proto": "2", "lightning": "bolt11"}},
+    {"key_type": "secp256k1", "swap_endpoint": "http://ONION.onion:8080", "refresh": 60, "ttl": 150,
+     "features": {"proto": "2", "min_kas": "500", "max_kas": "100000"}, "contact": True},
+]
+
+
+def announcer_toml(name, node, swap_types, c):
+    """announcer.toml of one p2p-market-announcer maker, without its key."""
+    types = ", ".join(f'"{t}"' for t in swap_types.split())
+    lines = [
+        f"# {name} on node-{node}, written by generate.py. run-announcer.sh fills in ONION and PEER_ID; the",
+        "# key comes from key.env in this folder (made on the first start) through the environment.",
+        "",
+        "[discovery]",
+        'url         = "http://127.0.0.1:9470"',
+        'cookie_file = "/data/.cookie"',
+        "",
+        "[maker]",
+        f"swap_types    = [{types}]",
+        f'swap_endpoint = "{c["swap_endpoint"]}"',
+    ]
+    if c.get("contact"):
+        lines.append('contact       = ["/onion3/ONION:4001/p2p/PEER_ID"]')
+    if c.get("features"):
+        lines += ["", "[maker.features]"] + [f'{k} = "{v}"' for k, v in c["features"].items()]
+    lines += ["", "[announce]", f"refresh_secs = {c['refresh']}", f"ttl_secs     = {c['ttl']}"]
+    if c.get("retry"):
+        lines.append(f"retry_secs   = {c['retry']}")
+    # Every refresh is logged (debug), in JSON, for the monitor.
+    lines += ["", "[log]", 'level  = "info,p2p_market_announcer=debug"', 'format = "json"', ""]
+    return "\n".join(lines)
 
 
 def spread(candidates, count, offset=0):
@@ -72,6 +116,9 @@ def main():
     p.add_argument("--seeds", type=int, default=8, help="nodes the others bootstrap from")
     p.add_argument("--makers", type=int, default=15)
     p.add_argument("--takers", type=int, default=10)
+    p.add_argument("--maker-kind", choices=["example", "announcer"], default="example",
+                   help="makers are the Python gRPC example (example) or p2p-market-announcer daemons, each "
+                        "with its own configuration (announcer)")
     p.add_argument("--batch-size", type=int, default=10, help="nodes started together (0: all at once)")
     p.add_argument("--batch-interval", type=int, default=60, help="seconds between two batches")
     p.add_argument("--jsonrpc-node", type=int, help="node whose JSON-RPC API a browser on the host can reach")
@@ -109,6 +156,8 @@ def main():
         else:
             # Two seeds per node, round robin, so no seed takes every newcomer at once.
             env["BOOTSTRAP_FROM"] = f"node-{(n - 1) % seeds + 1} node-{n % seeds + 1}"
+        if args.maker_kind == "announcer" and n in maker_nodes:
+            env["JSONRPC"] = "1"  # for the announcer in this node's network namespace
         if n == args.jsonrpc_node:
             env["JSONRPC_ALLOWED_ORIGINS"] = " ".join(args.allowed_origin)
             if args.no_cookie:
@@ -122,11 +171,27 @@ def main():
         if n == args.jsonrpc_node:
             # Host loopback only: reachable from this machine's browser, not from the network.
             out.append(f'    ports: ["127.0.0.1:{args.jsonrpc_port}:9471"]\n')
+    announcer_files = {}
     for kind, nodes in (("maker", maker_nodes), ("taker", taker_nodes)):
         for i, n in enumerate(nodes, 1):
+            if kind == "maker" and args.maker_kind == "announcer":
+                c = ANNOUNCER_MAKERS[(i - 1) % len(ANNOUNCER_MAKERS)]
+                swap_types = MAKER_SWAP_TYPES[(i - 1) % len(MAKER_SWAP_TYPES)]
+                announcer_files[f"maker-{i}"] = announcer_toml(f"maker-{i}", n, swap_types, c)
+                # In the node's network namespace: the node's JSON-RPC API listens on its loopback.
+                out.append(f"  maker-{i}:\n    image: p2p-market-discovery-tor:latest\n    init: true\n"
+                           f"    restart: unless-stopped\n"
+                           f'    user: "${{PUID:-1000}}:${{PGID:-1000}}"\n'
+                           f'    network_mode: "service:node-{n}"\n'
+                           f'    entrypoint: ["/usr/local/bin/run-announcer.sh"]\n'
+                           f'    environment: {{ CLIENT_NAME: "maker-{i}", TINI_KILL_PROCESS_GROUP: "1", '
+                           f'KEY_TYPE: "{c["key_type"]}" }}\n'
+                           f'    volumes: ["./runs/node-{n}:/data", "./runs/clients:/logs", '
+                           f'"./runs/makers/maker-{i}:/maker"]\n')
+                continue
             env = f'CLIENT_NAME: "{kind}-{i}", TINI_KILL_PROCESS_GROUP: "1"'
             if kind == "maker":
-                env += f', MAKER_DIRECTIONS: "{MAKER_DIRECTIONS[(i - 1) % len(MAKER_DIRECTIONS)]}"'
+                env += f', MAKER_SWAP_TYPES: "{MAKER_SWAP_TYPES[(i - 1) % len(MAKER_SWAP_TYPES)]}"'
             out.append(f"  {kind}-{i}:\n    <<: *client\n    command: [\"{kind}\"]\n"
                        f"    environment: {{ {env} }}\n"
                        f'    volumes: ["./runs/node-{n}:/data", "./runs/clients:/logs"]\n')
@@ -138,11 +203,16 @@ def main():
     for n in range(1, args.nodes + 1):
         os.makedirs(os.path.join(HERE, "runs", f"node-{n}"), exist_ok=True)
     os.makedirs(os.path.join(HERE, "runs", "clients"), exist_ok=True)
+    for name, text in announcer_files.items():
+        folder = os.path.join(HERE, "runs", "makers", name)
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "announcer.toml"), "w") as f:
+            f.write(text)
 
     batches = -(-args.nodes // args.batch_size) if args.batch_size > 0 else 1
     print(f"wrote {os.path.relpath(args.output)}: {args.nodes} nodes ({seeds} seeds) in {batches} batches "
           f"{args.batch_interval}s apart, "
-          f"{args.makers} makers on nodes {' '.join(map(str, maker_nodes))}, "
+          f"{args.makers} {'p2p-market-announcer ' if args.maker_kind == 'announcer' else ''}makers on nodes {' '.join(map(str, maker_nodes))}, "
           f"{args.takers} takers on nodes {' '.join(map(str, taker_nodes))}"
           + (f", JSON-RPC of node {args.jsonrpc_node} on ws://127.0.0.1:{args.jsonrpc_port}"
              if args.jsonrpc_node is not None else ""))

@@ -8,7 +8,7 @@
 // Setup (in this folder):  npm install
 // Run (Node.js 22.18 or later runs TypeScript directly):
 //   node maker_jsonrpc.ts --data-dir ~/.p2p-market-discovery --secret-hex <satkas node key> --swap-endpoint <swap server> \
-//       --direction KAS:BTC --direction BTC:KAS
+//       --swap-type kas2btc --swap-type btc2kas
 
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -36,6 +36,18 @@ const Envelope = makers.lookupType("makers.v1.Envelope");
 
 /** A swap direction from the taker's side: ["KAS", "BTC"] means a taker can swap KAS into BTC. */
 type Direction = [from: string, to: string];
+
+/**
+ * satkas swap type -> network swap direction, seen from the taker's side: kas2btc means "a taker
+ * swaps KAS into BTC with this maker". The same table as satkas
+ * (satkas/core/p2p/discovery_client.py). LN is the asset code for Lightning.
+ */
+const SWAP_TYPE_DIRECTION: Record<string, Direction> = {
+  kas2btc: ["KAS", "BTC"],
+  btc2kas: ["BTC", "KAS"],
+  kas2sat: ["KAS", "LN"],
+  sat2kas: ["LN", "KAS"],
+};
 
 /** BIP340 Schnorr signature over SHA-256(domain || body), with the satkas node key. */
 function sign(secret: Uint8Array, domain: Buffer, body: Uint8Array): Uint8Array {
@@ -139,12 +151,18 @@ const { values: args } = parseArgs({
     url: { type: "string", default: "ws://127.0.0.1:9470" },
     "secret-hex": { type: "string" },
     "swap-endpoint": { type: "string" },
-    direction: { type: "string", multiple: true }, // FROM:TO, taker's side, e.g. KAS:BTC
+    "swap-type": { type: "string", multiple: true }, // satkas swap type: kas2btc, btc2kas, kas2sat, sat2kas
   },
 });
 if (!args["swap-endpoint"]) throw new Error("--swap-endpoint is required");
 const secret = args["secret-hex"] ? Buffer.from(args["secret-hex"], "hex") : randomBytes(32);
-const directions = (args.direction ?? ["KAS:BTC", "BTC:KAS"]).map((d) => d.split(":", 2) as Direction);
+const swapTypes = [...new Set(args["swap-type"] ?? ["kas2btc", "btc2kas"])];
+const unknown = swapTypes.filter((t) => !(t in SWAP_TYPE_DIRECTION));
+if (unknown.length > 0) {
+  console.error(`unknown swap type ${unknown.join(", ")}; known: ${Object.keys(SWAP_TYPE_DIRECTION).join(", ")}`);
+  process.exit(2);
+}
+const directions = swapTypes.map((t) => SWAP_TYPE_DIRECTION[t]);
 console.log(`maker ${Buffer.from(schnorr.getPublicKey(secret)).toString("hex").slice(0, 12)}… serving ${directions.map(([f, t]) => `${f}->${t}`).join(", ")}`);
 const rpc = await JsonRpc.open(args.url!, readCookie(args["data-dir"]!));
 

@@ -16,6 +16,8 @@
 #                   container's loopback (127.0.0.1:9470, as the node requires) and forwards
 #                   container port 9471 to it, for a browser on the host (see generate.py
 #                   --jsonrpc-node)
+#   JSONRPC=1       enables the JSON-RPC API on the container's loopback (127.0.0.1:9470) only,
+#                   for a p2p-market-announcer maker sharing this container's network namespace
 #   NO_COOKIE=1     api.require_cookie = false: the APIs accept requests without the cookie
 #   LOG_LEVEL       default info
 #   PUID, PGID      host user the node runs as
@@ -138,12 +140,16 @@ done
         echo "[api]"
         echo "require_cookie = false"
     fi
-    if [ -n "${JSONRPC_ALLOWED_ORIGINS:-}" ]; then
+    if [ -n "${JSONRPC_ALLOWED_ORIGINS:-}" ] || [ "${JSONRPC:-0}" = "1" ]; then
         echo
         echo "[jsonrpc]"
         echo "enabled = true"
         echo "listen = \"127.0.0.1:9470\""
-        printf 'allowed_origins = [%s]\n' "$(printf '"%s", ' $JSONRPC_ALLOWED_ORIGINS | sed 's/, $//')"
+        if [ -n "${JSONRPC_ALLOWED_ORIGINS:-}" ]; then
+            printf 'allowed_origins = [%s]\n' "$(printf '"%s", ' $JSONRPC_ALLOWED_ORIGINS | sed 's/, $//')"
+        else
+            echo "allowed_origins = []"
+        fi
     fi
 } > /data/node.toml
 : > /data/node.log
