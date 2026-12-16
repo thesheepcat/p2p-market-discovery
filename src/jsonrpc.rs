@@ -1,4 +1,4 @@
-//! JSON-RPC 2.0 API of `p2p-offers`, served with `jsonrpsee` on a loopback TCP port. The same
+//! JSON-RPC 2.0 API of `p2p-market-discovery`, served with `jsonrpsee` on a loopback TCP port. The same
 //! port answers WebSocket clients (all calls, plus the event subscription) and plain HTTP POST
 //! (all calls except the subscription). It offers the same calls as the gRPC API.
 //!
@@ -23,12 +23,12 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
+use discovery_node::{MakerEvent, NodeError, NodeEvent, NodeHandle, RemovalReason, StoredMaker};
 use jsonrpsee::server::{
     HttpBody, HttpRequest, HttpResponse, PendingSubscriptionSink, RpcModule, Server, ServerConfig, ServerHandle,
     SubscriptionMessage,
 };
 use jsonrpsee::types::{ErrorObjectOwned, Params};
-use offer_node::{MakerEvent, NodeError, NodeEvent, NodeHandle, RemovalReason, StoredMaker};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;

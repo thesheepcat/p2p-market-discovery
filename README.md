@@ -1,4 +1,4 @@
-# p2p-offers
+# p2p-market-discovery
 
 A peer-to-peer node over Tor onion services or clearnet TCP that tells takers which market makers are online. A maker announces "I'm ONLINE" with the swap directions it serves (KAS→BTC, BTC→KAS, KAS→LN, ...) and where takers reach it; when it leaves, it announces "I'm OFFLINE". Takers keep a live list of online makers, with no central server.
 
@@ -79,14 +79,14 @@ sequenceDiagram
 You need Rust 1.88 or later and `protoc` (`apt install protobuf-compiler`).
 
 ```sh
-cargo build --release           # the daemon: target/release/p2p-offers
+cargo build --release           # the daemon: target/release/p2p-market-discovery
 ```
 
 ## Run
 
 ```sh
 cp node.example.toml node.toml   # edit network_mode and bootstrap peers
-./target/release/p2p-offers --config node.toml
+./target/release/p2p-market-discovery --config node.toml
 ```
 
 ### Bootstrap nodes
@@ -141,7 +141,7 @@ When the list is full and a maker it does not hold yet announces itself:
 
 ## Tests
 
-Unit tests sit next to the code in `crates/offer-node`. Integration tests in `testing/integration` start a few nodes inside the test process (up to 20) and check propagation, expiry, offline announcements, misbehaving peers, Tor mode with a fake SOCKS5 proxy, the bootstrap node and both daemon APIs. Together they take under a minute.
+Unit tests sit next to the code in `crates/discovery-node`. Integration tests in `testing/integration` start a few nodes inside the test process (up to 20) and check propagation, expiry, offline announcements, misbehaving peers, Tor mode with a fake SOCKS5 proxy, the bootstrap node and both daemon APIs. Together they take under a minute.
 
 ```sh
 cargo test --workspace
@@ -156,14 +156,14 @@ cd testing/fuzz && cargo fuzz run decode_envelope -- -max_total_time=120
 
 ## Extended tests
 
-Two test networks run many real `p2p-offers` daemons at once.
+Two test networks run many real `p2p-market-discovery` daemons at once.
 
 | | Testbed | Tor network test |
 | --- | --- | --- |
 | Folder | [testing/testbed](testing/testbed/README.md) | [testing/tor-network](testing/tor-network/README.md) |
 | Transport | clearnet, optionally with Tor-like or WAN-like latency | the public Tor network: every node has its own `tor` and hidden service |
 | Nodes | 10 to 100+, native processes or Docker containers | as many as the machine's CPU allows (70 on 6 cores) |
-| Makers and takers | simulated by `offer-testbed` | the Python gRPC examples, unchanged |
+| Makers and takers | simulated by `discovery-testbed` | the Python gRPC examples, unchanged |
 | Checks | scripted scenarios, each against a target | a monitor that keeps checking that every maker reaches every node and every taker, with the directions it announced |
 
 ### Testbed
@@ -171,8 +171,8 @@ Two test networks run many real `p2p-offers` daemons at once.
 `testing/testbed` runs scenarios such as propagation, expiry, offline, fresh taker, load, churn, adversary, rotation and mass join, and checks each result against a target. See [testing/testbed/README.md](testing/testbed/README.md) for every option and scenario.
 
 ```sh
-cargo build --release -p p2p-offers -p offer-testbed
-T=./target/release/offer-testbed
+cargo build --release -p p2p-market-discovery -p discovery-testbed
+T=./target/release/discovery-testbed
 
 # Native processes, no Docker needed
 $T generate --backend native --nodes 100
@@ -214,7 +214,7 @@ A satkas maker or taker talks to its local daemon through one of two APIs: gRPC 
 
 ## Metrics
 
-Set `[metrics] enabled = true` to serve Prometheus/OpenMetrics text on `127.0.0.1:9464`. It includes libp2p metrics plus `offer_node_validation_total{outcome,step}`, `offer_node_online_makers`, `offer_node_maker_events_total{kind}` (online, updated, offline_announced, expired, evicted), `offer_node_connected_peers`, `libp2p_bandwidth_bytes_total{direction}` and `process_resident_memory_bytes`.
+Set `[metrics] enabled = true` to serve Prometheus/OpenMetrics text on `127.0.0.1:9464`. It includes libp2p metrics plus `market_discovery_validation_total{outcome,step}`, `market_discovery_online_makers`, `market_discovery_maker_events_total{kind}` (online, updated, offline_announced, expired, evicted), `market_discovery_connected_peers`, `libp2p_bandwidth_bytes_total{direction}` and `process_resident_memory_bytes`.
 
 ## To be implemented
 

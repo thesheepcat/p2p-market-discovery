@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use futures::StreamExt;
-use p2p_offers::pb;
+use p2p_market_discovery::pb;
 use tokio::task::JoinHandle;
 
 use crate::layout::{NodeSpec, Testbed};
@@ -19,7 +19,7 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 /// (and re-reads the cookie, which changes when a node restarts).
 pub struct Cluster {
     pub tb: Testbed,
-    clients: Mutex<HashMap<usize, p2p_offers::Client>>,
+    clients: Mutex<HashMap<usize, p2p_market_discovery::Client>>,
 }
 
 impl Cluster {
@@ -31,13 +31,13 @@ impl Cluster {
         &self.tb.nodes[index]
     }
 
-    pub async fn client(&self, index: usize) -> Result<p2p_offers::Client> {
+    pub async fn client(&self, index: usize) -> Result<p2p_market_discovery::Client> {
         if let Some(c) = self.clients.lock().unwrap().get(&index) {
             return Ok(c.clone());
         }
         let node = &self.tb.nodes[index];
         let cookie = std::fs::read_to_string(self.tb.cookie(node)).with_context(|| format!("{}: no cookie yet", node.name))?;
-        let c = tokio::time::timeout(CALL_TIMEOUT, p2p_offers::connect(&self.tb.socket(node), cookie.trim()))
+        let c = tokio::time::timeout(CALL_TIMEOUT, p2p_market_discovery::connect(&self.tb.socket(node), cookie.trim()))
             .await
             .map_err(|_| anyhow!("{}: connect timed out", node.name))?
             .map_err(|e| anyhow!("{}: {e}", node.name))?;
@@ -208,7 +208,7 @@ impl Metrics {
     }
 
     pub fn validation(&self, outcome: &str) -> f64 {
-        self.sum("offer_node_validation_total", &[("outcome", outcome)])
+        self.sum("market_discovery_validation_total", &[("outcome", outcome)])
     }
 }
 
@@ -385,7 +385,7 @@ mod tests {
             libp2p_bandwidth_bytes_total{protocols=\"/ip4/tcp\",direction=\"Outbound\"} 80\n\
             libp2p_bandwidth_bytes_total{protocols=\"/ip6/tcp\",direction=\"Inbound\"} 5\n\
             process_resident_memory_bytes 1048576\n\
-            offer_node_validation_total{outcome=\"reject\",step=\"signature\"} 3\n# EOF\n";
+            market_discovery_validation_total{outcome=\"reject\",step=\"signature\"} 3\n# EOF\n";
         let m = Metrics::parse(text);
         assert_eq!(m.bytes_in(), 125.0);
         assert_eq!(m.bytes_out(), 80.0);

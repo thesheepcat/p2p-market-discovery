@@ -17,9 +17,9 @@ use crate::mode::NetworkMode;
 pub use mode_guard::ModeGuard;
 
 /// Private Kademlia protocol, so the DHT never mixes with the public IPFS DHT.
-pub const KAD_PROTOCOL: StreamProtocol = StreamProtocol::new("/p2p-offers/kad/1.0.0");
+pub const KAD_PROTOCOL: StreamProtocol = StreamProtocol::new("/p2p-market-discovery/kad/1.0.0");
 /// Identify protocol version string.
-pub const IDENTIFY_PROTOCOL: &str = "/p2p-offers/id/1.0.0";
+pub const IDENTIFY_PROTOCOL: &str = "/p2p-market-discovery/id/1.0.0";
 
 /// Order matters: the guard, block list and limits deny connections before other behaviours
 /// allocate state for them.
@@ -87,7 +87,7 @@ pub fn build(key: &Keypair, config: &Config) -> Result<NodeBehaviour, NodeError>
     let identify = identify::Behaviour::new(
         identify::Config::new(IDENTIFY_PROTOCOL.to_string(), key.public())
             .with_agent_version(format!(
-                "offer-node/{}{}",
+                "discovery-node/{}{}",
                 env!("CARGO_PKG_VERSION"),
                 if config.bootstrap_node { BOOTSTRAP_AGENT_SUFFIX } else { "" }
             ))

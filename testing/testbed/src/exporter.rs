@@ -8,13 +8,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::Result;
-use p2p_offers::pb;
+use p2p_market_discovery::pb;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 struct Exporter {
     nodes_dir: PathBuf,
-    clients: Mutex<HashMap<String, p2p_offers::Client>>,
+    clients: Mutex<HashMap<String, p2p_market_discovery::Client>>,
 }
 
 impl Exporter {
@@ -40,10 +40,13 @@ impl Exporter {
                     return None;
                 }
                 let cookie = std::fs::read_to_string(dir.join(".cookie")).ok()?;
-                let c = tokio::time::timeout(Duration::from_secs(2), p2p_offers::connect(&dir.join("node.sock"), cookie.trim()))
-                    .await
-                    .ok()?
-                    .ok()?;
+                let c = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    p2p_market_discovery::connect(&dir.join("node.sock"), cookie.trim()),
+                )
+                .await
+                .ok()?
+                .ok()?;
                 self.clients.lock().unwrap().insert(name.to_string(), c.clone());
                 c
             }

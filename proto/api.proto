@@ -1,4 +1,4 @@
-// Local daemon API of p2p-offers, served over gRPC on a Unix domain socket.
+// Local daemon API of p2p-market-discovery, served over gRPC on a Unix domain socket.
 //
 // Every request carries the cookie from `<data_dir>/.cookie` in the `authorization` metadata
 // (unless the daemon runs with `api.require_cookie = false`). Makers sign their announcements

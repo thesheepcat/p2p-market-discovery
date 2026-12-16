@@ -3,15 +3,15 @@
 
 use std::time::Duration;
 
+use discovery_integration_tests::free_port;
+use discovery_node::{Config, Node};
 use http::{HeaderMap, HeaderValue};
 use jsonrpsee::core::client::ClientT;
 use jsonrpsee::http_client::HttpClientBuilder;
 use jsonrpsee::rpc_params;
 use jsonrpsee::ws_client::WsClientBuilder;
-use offer_integration_tests::free_port;
-use offer_node::{Config, Node};
-use p2p_offers::jsonrpc::JsonRpcServer;
-use p2p_offers::pb;
+use p2p_market_discovery::jsonrpc::JsonRpcServer;
+use p2p_market_discovery::pb;
 use serde_json::Value;
 
 const ALLOWED_ORIGIN: &str = "app://taker";
@@ -36,7 +36,7 @@ async fn apis_without_cookie() {
     let server = tokio::spawn({
         let (socket, handle) = (socket.clone(), handle.clone());
         async move {
-            p2p_offers::serve(handle, &socket, None, async {
+            p2p_market_discovery::serve(handle, &socket, None, async {
                 let _ = stop_rx.await;
             })
             .await
@@ -49,7 +49,7 @@ async fn apis_without_cookie() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     for cookie in ["not-the-cookie", ""] {
-        let mut client = p2p_offers::connect(&socket, cookie).await.unwrap();
+        let mut client = p2p_market_discovery::connect(&socket, cookie).await.unwrap();
         let status = client.status(pb::Empty {}).await.unwrap().into_inner();
         assert_eq!(status.peer_id, handle.peer_id().to_string());
     }
@@ -92,7 +92,7 @@ async fn apis_without_cookie() {
     drop((ws, browser));
     tokio::time::timeout(Duration::from_secs(5), rpc.stop()).await.unwrap();
     let _ = stop_tx.send(());
-    tokio::time::timeout(p2p_offers::SHUTDOWN_GRACE + Duration::from_secs(3), server)
+    tokio::time::timeout(p2p_market_discovery::SHUTDOWN_GRACE + Duration::from_secs(3), server)
         .await
         .expect("gRPC server did not stop")
         .unwrap()

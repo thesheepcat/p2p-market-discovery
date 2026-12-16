@@ -48,7 +48,7 @@ impl NodeMetrics {
             resident_memory.clone(),
         );
         let libp2p = Arc::new(libp2p::metrics::Metrics::new(&mut registry));
-        let sub = registry.sub_registry_with_prefix("offer_node");
+        let sub = registry.sub_registry_with_prefix("market_discovery");
         let validation = Family::<Labels, Counter>::default();
         sub.register("validation", "Validated messages by outcome and failed step", validation.clone());
         let published = Family::<Labels, Counter>::default();

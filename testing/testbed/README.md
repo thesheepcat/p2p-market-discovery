@@ -5,13 +5,13 @@ propagate, expire and get withdrawn ("I'm OFFLINE"), how a new taker catches up,
 churn, and how it handles a peer sending invalid messages. Simulated makers announce 1 to 4 random swap directions
 (KAS, BTC, LN).
 
-Everything is driven by the `offer-testbed` tool, which has two backends:
+Everything is driven by the `discovery-testbed` tool, which has two backends:
 
 | | `docker` (recommended) | `native` |
 | --- | --- | --- |
-| A node is | a container on a Docker bridge network (`10.77.0.0/16`) | a `p2p-offers` process on its own `127.0.x.y` |
+| A node is | a container on a Docker bridge network (`10.77.0.0/16`) | a `p2p-market-discovery` process on its own `127.0.x.y` |
 | Latency emulation (`--netem`) | yes (`tc netem` in each container) | no |
-| Monitoring stack (Prometheus + Grafana) | yes (`up --monitoring`) | run `offer-testbed exporter` yourself |
+| Monitoring stack (Prometheus + Grafana) | yes (`up --monitoring`) | run `discovery-testbed exporter` yourself |
 | Needs | Docker with the compose plugin | nothing beyond the build |
 
 The scenarios, reports and checks are the same for both backends. The tool runs on the host and talks to every node
@@ -22,8 +22,8 @@ through its API socket. For Docker, each node's data directory is mounted from `
 Native backend: build the two binaries.
 
 ```sh
-cargo build --release -p p2p-offers -p offer-testbed
-alias offer-testbed=./target/release/offer-testbed
+cargo build --release -p p2p-market-discovery -p discovery-testbed
+alias discovery-testbed=./target/release/discovery-testbed
 ```
 
 Docker backend: also install the Compose plugin and let your user reach the Docker daemon (once):
@@ -31,7 +31,7 @@ Docker backend: also install the Compose plugin and let your user reach the Dock
 ```sh
 sudo apt install docker-compose-v2        # provides `docker compose`
 sudo usermod -aG docker $USER             # then log out and back in
-offer-testbed build                       # builds image p2p-offers-testbed:latest from testing/testbed/Dockerfile
+discovery-testbed build                       # builds image p2p-market-discovery-testbed:latest from testing/testbed/Dockerfile
 ```
 
 Resources: each node uses about 20–25 MB of memory. With 100 nodes and the 1,000-maker load scenario, a 6-core machine
@@ -40,26 +40,26 @@ runs at full CPU. Expect latencies to include some CPU queueing at that size.
 ## Quick start
 
 ```sh
-offer-testbed generate --nodes 10                 # docker, writes testing/testbed/runs/docker-10 (and points testing/testbed/runs/current at it)
-offer-testbed up --monitoring                     # core nodes first, then batches; waits until everyone is meshed
-offer-testbed status                              # peers, mesh, Kademlia table, books, memory, traffic per node
-offer-testbed run propagation                     # or: offer-testbed suite --quick
-offer-testbed down
+discovery-testbed generate --nodes 10                 # docker, writes testing/testbed/runs/docker-10 (and points testing/testbed/runs/current at it)
+discovery-testbed up --monitoring                     # core nodes first, then batches; waits until everyone is meshed
+discovery-testbed status                              # peers, mesh, Kademlia table, books, memory, traffic per node
+discovery-testbed run propagation                     # or: discovery-testbed suite --quick
+discovery-testbed down
 ```
 
 For 100 nodes with Tor-like latency:
 
 ```sh
-offer-testbed generate --nodes 100 --netem tor    # testing/testbed/runs/docker-100-tor
-offer-testbed up
-offer-testbed suite
+discovery-testbed generate --nodes 100 --netem tor    # testing/testbed/runs/docker-100-tor
+discovery-testbed up
+discovery-testbed suite
 ```
 
 Natively:
 
 ```sh
-offer-testbed generate --backend native --nodes 100
-offer-testbed up && offer-testbed suite --quick && offer-testbed down
+discovery-testbed generate --backend native --nodes 100
+discovery-testbed up && discovery-testbed suite --quick && discovery-testbed down
 ```
 
 Every command works on `testing/testbed/runs/current` unless given `--dir <testbed dir>`.
@@ -98,11 +98,11 @@ addressing: the integration tests and a real Tor network cover those. With `--ne
 targets (15 s instead of 3 s).
 
 Change the profile of a running Docker testbed without regenerating:
-`offer-testbed netem --profile tor [nodes...]`. A container that restarts gets its generated profile back.
+`discovery-testbed netem --profile tor [nodes...]`. A container that restarts gets its generated profile back.
 
 ## Scenarios
 
-`offer-testbed run <scenario> [options]` (see `--help` for each). Every run prints PASS/FAIL checks against the
+`discovery-testbed run <scenario> [options]` (see `--help` for each). Every run prints PASS/FAIL checks against the
 specification's acceptance targets. It writes the full JSON report, with every probe, per-node figures and percentiles,
 to `testing/testbed/runs/<name>/results/`. The exit code is 2 when a check fails.
 
@@ -118,7 +118,7 @@ to `testing/testbed/runs/<name>/results/`. The exit code is 2 when a check fails
 | `join` | Stops 20 % of the nodes (or `--joiners N`), wipes their saved peers and starts them all at once, so they know only the bootstrap list | all joiners meshed within 30 s / 120 s; no connection refused by the bootstrap-list nodes (also reports their peak and settled inbound connections) |
 | `adversary` | A raw GossipSub peer sends invalid announcements to 3 nodes (bad signature, no swap directions, undecodable, random bytes) | targets reject; non-targets never see one (not forwarded); attacker disconnected; nothing stored; honest traffic unaffected |
 
-`offer-testbed suite [--quick]` runs all of them in that order (`rotation` only when the testbed was generated with a
+`discovery-testbed suite [--quick]` runs all of them in that order (`rotation` only when the testbed was generated with a
 60–120 s rotation interval) (about 25 minutes, or 10 with `--quick`) and writes a
 summary.
 
@@ -132,21 +132,21 @@ Both come from each node's metrics, read through the `Metrics` API call.
 
 ## Monitoring
 
-`offer-testbed up --monitoring` (Docker) also starts:
+`discovery-testbed up --monitoring` (Docker) also starts:
 - the exporter, which merges every node's metrics with a `node` label;
 - Prometheus on <http://127.0.0.1:9090>;
 - Grafana on <http://127.0.0.1:3000>, which opens on the "P2P makers-online testbed" dashboard. It shows nodes up,
   peers, online makers, validation outcomes, rejects by step, bandwidth, memory, maker list changes and publishes.
 
-Natively, run `offer-testbed exporter --listen 127.0.0.1:9500` and point any Prometheus at it.
+Natively, run `discovery-testbed exporter --listen 127.0.0.1:9500` and point any Prometheus at it.
 
 ## Other commands
 
 ```sh
-offer-testbed stop node-004 node-005      # graceful (SIGTERM / docker stop)
-offer-testbed kill node-006               # crash (SIGKILL / docker kill)
-offer-testbed start node-004 node-005 node-006
-offer-testbed up --batch 20 --batch-interval-ms 1000   # faster ramp-up
+discovery-testbed stop node-004 node-005      # graceful (SIGTERM / docker stop)
+discovery-testbed kill node-006               # crash (SIGKILL / docker kill)
+discovery-testbed start node-004 node-005 node-006
+discovery-testbed up --batch 20 --batch-interval-ms 1000   # faster ramp-up
 ```
 
 ## Results so far (native backend, 6-core laptop)

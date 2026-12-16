@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""satkas maker over the p2p-offers JSON-RPC API (WebSocket).
+"""satkas maker over the p2p-market-discovery JSON-RPC API (WebSocket).
 
 Announces "I'm ONLINE" (a signed MakerOnline: the swap directions served and the swap endpoint)
 every 60 seconds, and "I'm OFFLINE" (a signed MakerOffline) on Ctrl+C or SIGTERM. Prices and
@@ -8,10 +8,10 @@ The daemon needs `[jsonrpc] enabled = true`.
 
 Setup, from the repository root:
     pip install "websockets>=14" protobuf coincurve
-    protoc -I crates/offer-node/proto --python_out=satkas-integration/examples/python/gen makers.proto
+    protoc -I crates/discovery-node/proto --python_out=satkas-integration/examples/python/gen makers.proto
 
 Run:
-    python satkas-integration/examples/python/maker_jsonrpc.py --data-dir ~/.p2p-offers \\
+    python satkas-integration/examples/python/maker_jsonrpc.py --data-dir ~/.p2p-market-discovery \\
         --secret-hex <satkas node key> --swap-endpoint <where takers reach the swap server> \\
         --direction KAS:BTC --direction BTC:KAS
 """
@@ -155,7 +155,7 @@ async def main(args) -> None:
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--data-dir", default=os.path.expanduser("~/.p2p-offers"))
+    p.add_argument("--data-dir", default=os.path.expanduser("~/.p2p-market-discovery"))
     p.add_argument("--url", default="ws://127.0.0.1:9470")
     p.add_argument("--secret-hex", help="32-byte secp256k1 secret key, hex (default: a random key)")
     p.add_argument("--swap-endpoint", required=True)

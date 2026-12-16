@@ -7,12 +7,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::*;
+use discovery_node::maker::model::{Envelope, Signed, TOPIC, envelope};
+use discovery_node::{KeyType, MakerSigningKey, SystemClock};
 use futures::StreamExt;
 use libp2p::gossipsub::{self, IdentTopic, MessageAuthenticity, ValidationMode};
 use libp2p::swarm::SwarmEvent;
 use libp2p::{Multiaddr, SwarmBuilder, noise, tcp, yamux};
-use offer_node::maker::model::{Envelope, Signed, TOPIC, envelope};
-use offer_node::{KeyType, MakerSigningKey, SystemClock};
 use prost::Message as _;
 
 fn bad_messages(now_ms: u64) -> Vec<Vec<u8>> {
@@ -47,7 +47,7 @@ async fn invalid_messages_are_rejected_not_forwarded_and_penalized() {
         .with_behaviour(|_| {
             let cfg = gossipsub::ConfigBuilder::default()
                 .validation_mode(ValidationMode::Anonymous)
-                .message_id_fn(|m: &gossipsub::Message| offer_node::gossip::message_id(&m.data))
+                .message_id_fn(|m: &gossipsub::Message| discovery_node::gossip::message_id(&m.data))
                 .heartbeat_interval(Duration::from_millis(200))
                 .build()
                 .unwrap();
@@ -89,7 +89,7 @@ async fn invalid_messages_are_rejected_not_forwarded_and_penalized() {
     let penalized = wait_for(Duration::from_secs(15), || async {
         let s = a.handle.status().await.unwrap();
         match s.peers.iter().find(|p| p.peer == evil_id) {
-            Some(p) => p.score < offer_node::gossip::GRAYLIST_THRESHOLD,
+            Some(p) => p.score < discovery_node::gossip::GRAYLIST_THRESHOLD,
             None => true, // already disconnected and blocked
         }
     })
@@ -98,7 +98,7 @@ async fn invalid_messages_are_rejected_not_forwarded_and_penalized() {
     let metrics = a.handle.metrics().render();
     let rejected: f64 = metrics
         .lines()
-        .filter(|l| l.starts_with("offer_node_validation_total{") && l.contains("outcome=\"reject\""))
+        .filter(|l| l.starts_with("market_discovery_validation_total{") && l.contains("outcome=\"reject\""))
         .filter_map(|l| l.rsplit(' ').next()?.parse::<f64>().ok())
         .sum();
     // Three rejected messages put the attacker below the graylist threshold (-10 x 3^2 = -90),
@@ -107,7 +107,7 @@ async fn invalid_messages_are_rejected_not_forwarded_and_penalized() {
 
     // Nothing reached the honest neighbour, and nothing was stored.
     let b_metrics = b.handle.metrics().render();
-    assert!(!b_metrics.lines().any(|l| l.starts_with("offer_node_validation_total{")), "{b_metrics}");
+    assert!(!b_metrics.lines().any(|l| l.starts_with("market_discovery_validation_total{")), "{b_metrics}");
     assert!(a.handle.online_makers().await.unwrap().is_empty());
     assert!(b.handle.online_makers().await.unwrap().is_empty());
 

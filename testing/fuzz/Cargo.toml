@@ -1,5 +1,5 @@
 [package]
-name = "offer-node-fuzz"
+name = "discovery-node-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2024"
@@ -9,7 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4.13"
-offer-node = { path = "../../crates/offer-node" }
+discovery-node = { path = "../../crates/discovery-node" }
 prost = "0.14.6"
 
 [[bin]]

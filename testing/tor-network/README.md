@@ -1,8 +1,8 @@
 # Tor network test
 
-A network of `p2p-offers` nodes on the public Tor network, with makers and takers built from the unchanged Python gRPC examples in [satkas-integration/examples/python](../../satkas-integration/examples/python), and a monitor that checks maker announcements keep flowing.
+A network of `p2p-market-discovery` nodes on the public Tor network, with makers and takers built from the unchanged Python gRPC examples in [satkas-integration/examples/python](../../satkas-integration/examples/python), and a monitor that checks maker announcements keep flowing.
 
-- **Nodes:** one container per node, each with its own `tor` (SOCKS proxy and hidden service) and its own `p2p-offers` daemon in Tor mode. The first `--seeds` nodes are seeds; every other node bootstraps from two of them.
+- **Nodes:** one container per node, each with its own `tor` (SOCKS proxy and hidden service) and its own `p2p-market-discovery` daemon in Tor mode. The first `--seeds` nodes are seeds; every other node bootstraps from two of them.
 - **Makers:** `maker_grpc.py`, each on its own node, announcing "I'm ONLINE" every 60 s with its node's onion address as swap endpoint and its own set of swap directions: maker 1 `KAS→BTC, BTC→KAS`, maker 2 `KAS→LN, LN→KAS`, maker 3 `KAS→BTC`, maker 4 `BTC→KAS, LN→KAS`, maker 5 all four, then again from maker 1. `docker compose stop maker-<n>` makes it announce "I'm OFFLINE".
 - **Takers:** `taker_grpc.py`, each on its own node, logging every maker that comes online, refreshes or goes offline.
 - **Monitor:** every 30 s it reads every node's list of online makers over gRPC and the maker and taker logs.

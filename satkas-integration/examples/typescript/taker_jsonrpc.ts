@@ -1,4 +1,4 @@
-// satkas taker over the p2p-offers JSON-RPC API (WebSocket).
+// satkas taker over the p2p-market-discovery JSON-RPC API (WebSocket).
 //
 // Keeps a live list of the makers that are ONLINE: reads the current list, then applies every
 // change. Prices and amounts are not on the network: ask a maker at its swap endpoint.
@@ -6,7 +6,7 @@
 //
 // Setup (in this folder):  npm install
 // Run (Node.js 22.18 or later runs TypeScript directly), optionally only makers serving KAS->BTC:
-//   node taker_jsonrpc.ts --data-dir ~/.p2p-offers [--from KAS --to BTC]
+//   node taker_jsonrpc.ts --data-dir ~/.p2p-market-discovery [--from KAS --to BTC]
 
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -76,7 +76,7 @@ function readCookie(dataDir: string): string | undefined {
 
 const { values: args } = parseArgs({
   options: {
-    "data-dir": { type: "string", default: join(homedir(), ".p2p-offers") },
+    "data-dir": { type: "string", default: join(homedir(), ".p2p-market-discovery") },
     url: { type: "string", default: "ws://127.0.0.1:9470" },
     from: { type: "string" }, // only makers a taker can swap this asset away to
     to: { type: "string" }, // only makers a taker can receive this asset from

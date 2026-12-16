@@ -5,9 +5,9 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use offer_integration_tests::{free_port, sign_like_python};
-use offer_node::{Config, Node};
-use p2p_offers::pb;
+use discovery_integration_tests::{free_port, sign_like_python};
+use discovery_node::{Config, Node};
+use p2p_market_discovery::pb;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn daemon_api_roundtrip() {
@@ -23,13 +23,13 @@ async fn daemon_api_roundtrip() {
     let (node_b, handle_b) = Node::start(cfg_b).await.unwrap();
 
     let socket = cfg_a.api_socket_path();
-    let cookie = p2p_offers::write_cookie(dir_a.path()).unwrap();
+    let cookie = p2p_market_discovery::write_cookie(dir_a.path()).unwrap();
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
     let server = tokio::spawn({
         let socket = socket.clone();
         let cookie = cookie.clone();
         async move {
-            p2p_offers::serve(handle_a, &socket, Some(cookie), async {
+            p2p_market_discovery::serve(handle_a, &socket, Some(cookie), async {
                 let _ = stop_rx.await;
             })
             .await
@@ -50,11 +50,11 @@ async fn daemon_api_roundtrip() {
     }
 
     // Wrong cookie is refused.
-    let mut bad = p2p_offers::connect(&socket, "nope").await.unwrap();
+    let mut bad = p2p_market_discovery::connect(&socket, "nope").await.unwrap();
     let err = bad.status(pb::Empty {}).await.unwrap_err();
     assert_eq!(err.code(), tonic::Code::Unauthenticated);
 
-    let mut client = p2p_offers::connect(&socket, &cookie).await.unwrap();
+    let mut client = p2p_market_discovery::connect(&socket, &cookie).await.unwrap();
     // Wait for the two nodes to mesh.
     let mut meshed = false;
     for _ in 0..200 {
@@ -101,7 +101,7 @@ async fn daemon_api_roundtrip() {
 
     // Metrics over the API: node counters, libp2p bandwidth and process memory.
     let m = client.metrics(pb::Empty {}).await.unwrap().into_inner().openmetrics;
-    assert!(m.contains("offer_node_published_total{result=\"ok\"} 1"), "{m}");
+    assert!(m.contains("market_discovery_published_total{result=\"ok\"} 1"), "{m}");
     assert!(m.contains("libp2p_bandwidth_bytes_total"), "{m}");
     assert!(m.lines().any(|l| l.starts_with("process_resident_memory_bytes ") && !l.ends_with(" 0")), "{m}");
 
@@ -123,7 +123,7 @@ async fn daemon_api_roundtrip() {
     // Clients are still connected (one follows Events): shutdown must still finish, after the
     // grace period.
     let _ = stop_tx.send(());
-    tokio::time::timeout(p2p_offers::SHUTDOWN_GRACE + Duration::from_secs(3), server)
+    tokio::time::timeout(p2p_market_discovery::SHUTDOWN_GRACE + Duration::from_secs(3), server)
         .await
         .expect("server did not stop")
         .unwrap()

@@ -17,7 +17,7 @@ use tokio_util::compat::{Compat, TokioAsyncReadCompatExt};
 use crate::mode::onion3_host_port;
 
 /// Password sent with stream-isolation usernames. Tor isolates on username+password.
-const ISOLATION_PASSWORD: &str = "p2p-offers";
+const ISOLATION_PASSWORD: &str = "p2p-market-discovery";
 
 #[derive(Debug, Clone)]
 pub struct Socks5Transport {

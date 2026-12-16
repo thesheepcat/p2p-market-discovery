@@ -1,4 +1,4 @@
-// satkas maker over the p2p-offers JSON-RPC API (WebSocket).
+// satkas maker over the p2p-market-discovery JSON-RPC API (WebSocket).
 //
 // Announces "I'm ONLINE" (a signed MakerOnline: the swap directions served and the swap endpoint)
 // every 60 seconds, and "I'm OFFLINE" (a signed MakerOffline) on Ctrl+C or SIGTERM. Prices and
@@ -7,7 +7,7 @@
 //
 // Setup (in this folder):  npm install
 // Run (Node.js 22.18 or later runs TypeScript directly):
-//   node maker_jsonrpc.ts --data-dir ~/.p2p-offers --secret-hex <satkas node key> --swap-endpoint <swap server> \
+//   node maker_jsonrpc.ts --data-dir ~/.p2p-market-discovery --secret-hex <satkas node key> --swap-endpoint <swap server> \
 //       --direction KAS:BTC --direction BTC:KAS
 
 import { createHash, randomBytes } from "node:crypto";
@@ -25,7 +25,7 @@ const REFRESH_MS = 60_000; // re-announce well before expiry; the node does not 
 const ONLINE_DOMAIN = Buffer.from("makers-online/v1/online\0");
 const OFFLINE_DOMAIN = Buffer.from("makers-online/v1/offline\0");
 
-const makersProto = fileURLToPath(new URL("../../../crates/offer-node/proto/makers.proto", import.meta.url));
+const makersProto = fileURLToPath(new URL("../../../crates/discovery-node/proto/makers.proto", import.meta.url));
 
 // ---- signing ------------------------------------------------------------------------------------
 
@@ -135,7 +135,7 @@ async function publish(rpc: JsonRpc, envelope: Uint8Array, what: string) {
 
 const { values: args } = parseArgs({
   options: {
-    "data-dir": { type: "string", default: join(homedir(), ".p2p-offers") },
+    "data-dir": { type: "string", default: join(homedir(), ".p2p-market-discovery") },
     url: { type: "string", default: "ws://127.0.0.1:9470" },
     "secret-hex": { type: "string" },
     "swap-endpoint": { type: "string" },

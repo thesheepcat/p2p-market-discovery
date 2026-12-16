@@ -1,5 +1,5 @@
 {
- "uid": "offer-testbed",
+ "uid": "discovery-testbed",
  "title": "P2P makers-online testbed",
  "timezone": "browser",
  "schemaVersion": 39,
@@ -10,7 +10,7 @@
   "to": "now"
  },
  "tags": [
-  "p2p-offers"
+  "p2p-market-discovery"
  ],
  "panels": [
   {
@@ -84,7 +84,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "quantile(0.5, offer_node_online_makers)",
+     "expr": "quantile(0.5, market_discovery_online_makers)",
      "datasource": {
       "type": "prometheus",
       "uid": "prom"
@@ -124,7 +124,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum(rate(offer_node_validation_total{outcome=\"accept\"}[1m]))",
+     "expr": "sum(rate(market_discovery_validation_total{outcome=\"accept\"}[1m]))",
      "datasource": {
       "type": "prometheus",
       "uid": "prom"
@@ -164,7 +164,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum(rate(offer_node_validation_total{outcome=\"reject\"}[1m]))",
+     "expr": "sum(rate(market_discovery_validation_total{outcome=\"reject\"}[1m]))",
      "datasource": {
       "type": "prometheus",
       "uid": "prom"
@@ -297,7 +297,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "offer_node_connected_peers",
+     "expr": "market_discovery_connected_peers",
      "legendFormat": "{{node}}",
      "datasource": {
       "type": "prometheus",
@@ -351,7 +351,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "offer_node_online_makers",
+     "expr": "market_discovery_online_makers",
      "legendFormat": "{{node}}",
      "datasource": {
       "type": "prometheus",
@@ -405,7 +405,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum by (outcome) (rate(offer_node_validation_total[1m]))",
+     "expr": "sum by (outcome) (rate(market_discovery_validation_total[1m]))",
      "legendFormat": "{{outcome}}",
      "datasource": {
       "type": "prometheus",
@@ -459,7 +459,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum by (outcome, step) (rate(offer_node_validation_total{outcome!=\"accept\"}[1m]))",
+     "expr": "sum by (outcome, step) (rate(market_discovery_validation_total{outcome!=\"accept\"}[1m]))",
      "legendFormat": "{{outcome}} {{step}}",
      "datasource": {
       "type": "prometheus",
@@ -675,7 +675,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum by (kind) (rate(offer_node_maker_events_total[1m]))",
+     "expr": "sum by (kind) (rate(market_discovery_maker_events_total[1m]))",
      "legendFormat": "{{kind}}",
      "datasource": {
       "type": "prometheus",
@@ -729,7 +729,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum by (result) (rate(offer_node_published_total[1m]))",
+     "expr": "sum by (result) (rate(market_discovery_published_total[1m]))",
      "legendFormat": "{{result}}",
      "datasource": {
       "type": "prometheus",
@@ -783,7 +783,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "offer_node_outbound_peers",
+     "expr": "market_discovery_outbound_peers",
      "legendFormat": "{{node}}",
      "datasource": {
       "type": "prometheus",

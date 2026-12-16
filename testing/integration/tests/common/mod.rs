@@ -5,7 +5,7 @@ use std::net::{SocketAddr, TcpListener};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use offer_node::{Clock, Config, MakerOnline, Multiaddr, NoSpamGuard, Node, NodeHandle, NodeOptions, SwapDirection};
+use discovery_node::{Clock, Config, MakerOnline, Multiaddr, NoSpamGuard, Node, NodeHandle, NodeOptions, SwapDirection};
 use tempfile::TempDir;
 
 pub fn init_tracing() {

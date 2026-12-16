@@ -1,13 +1,13 @@
-//! `p2p-offers`: runs a maker-announcement node and serves its APIs: gRPC on a Unix socket and, when
+//! `p2p-market-discovery`: runs a maker-announcement node and serves its APIs: gRPC on a Unix socket and, when
 //! enabled, JSON-RPC on a loopback port.
 
 use std::path::PathBuf;
 
 use anyhow::Context;
 use clap::Parser;
-use offer_node::config::{LogFormat, expand_home};
-use offer_node::{Config, Node};
-use p2p_offers::jsonrpc::JsonRpcServer;
+use discovery_node::config::{LogFormat, expand_home};
+use discovery_node::{Config, Node};
+use p2p_market_discovery::jsonrpc::JsonRpcServer;
 
 #[derive(Parser, Debug)]
 #[command(version, about = "P2P node propagating market-maker online announcements (daemon)")]
@@ -52,7 +52,7 @@ async fn main() -> anyhow::Result<()> {
     let allowed_origins = config.jsonrpc.allowed_origins.clone();
     let require_cookie = config.api.require_cookie;
     let (node, handle) = Node::start(config).await.context("starting node")?;
-    let cookie = p2p_offers::write_cookie(&data_dir).context("writing cookie")?;
+    let cookie = p2p_market_discovery::write_cookie(&data_dir).context("writing cookie")?;
     let cookie = if require_cookie {
         Some(cookie)
     } else {
@@ -68,12 +68,12 @@ async fn main() -> anyhow::Result<()> {
         ),
         None => None,
     };
-    let served = p2p_offers::serve(handle, &socket, cookie, shutdown_signal()).await;
+    let served = p2p_market_discovery::serve(handle, &socket, cookie, shutdown_signal()).await;
     tracing::info!("shutting down");
     if let Some(server) = jsonrpc {
         server.stop().await;
     }
-    let _ = std::fs::remove_file(data_dir.join(p2p_offers::COOKIE_FILE));
+    let _ = std::fs::remove_file(data_dir.join(p2p_market_discovery::COOKIE_FILE));
     node.shutdown().await.context("stopping node")?;
     served.with_context(|| format!("API on {}", socket.display()))
 }

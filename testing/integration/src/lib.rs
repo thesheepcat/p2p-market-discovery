@@ -2,10 +2,10 @@
 
 use std::net::TcpListener;
 
+use discovery_node::maker::model::{Envelope, Signed, envelope};
+use discovery_node::maker::sign::{BodyKind, secp256k1_digest};
+use discovery_node::{KeyType, MakerOnline, SwapDirection};
 use k256::schnorr::signature::hazmat::PrehashSigner;
-use offer_node::maker::model::{Envelope, Signed, envelope};
-use offer_node::maker::sign::{BodyKind, secp256k1_digest};
-use offer_node::{KeyType, MakerOnline, SwapDirection};
 use prost::Message as _;
 
 pub fn free_port() -> u16 {

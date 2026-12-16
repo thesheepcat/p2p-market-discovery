@@ -1,5 +1,5 @@
 //! Node lifecycle for both backends: Docker Compose (one container per node) and native
-//! processes (one `p2p-offers` per node on its own 127.0.x.y address).
+//! processes (one `p2p-market-discovery` per node on its own 127.0.x.y address).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -38,7 +38,7 @@ impl Backend {
             match self.tb.backend {
                 BackendKind::Docker => self.compose(&["up", "-d", "--no-recreate", "exporter", "prometheus", "grafana"]).await?,
                 BackendKind::Native => tracing::warn!(
-                    "the monitoring stack needs the docker backend; natively, run `offer-testbed exporter` and point a Prometheus at it"
+                    "the monitoring stack needs the docker backend; natively, run `discovery-testbed exporter` and point a Prometheus at it"
                 ),
             }
         }
@@ -195,7 +195,7 @@ impl Backend {
         Ok(())
     }
 
-    /// Runs `offer-testbed attack <args>` as the adversary (a container on the testbed network,
+    /// Runs `discovery-testbed attack <args>` as the adversary (a container on the testbed network,
     /// or a local process) and waits for it. Returns the host path of its JSON report.
     pub async fn attack(&self, args: &[String]) -> Result<PathBuf> {
         let report_host = self.tb.dir.join("adversary").join("report.json");
@@ -205,7 +205,7 @@ impl Backend {
             BackendKind::Docker => {
                 let mut cargs: Vec<String> =
                     vec!["run".into(), "--rm".into(), "-T".into(), "--no-deps".into(), "adversary".into()];
-                cargs.extend(["offer-testbed".to_string(), "attack".into(), "--report".into(), "/report/report.json".into()]);
+                cargs.extend(["discovery-testbed".to_string(), "attack".into(), "--report".into(), "/report/report.json".into()]);
                 cargs.extend(args.iter().cloned());
                 self.compose(&cargs).await?;
             }
@@ -293,7 +293,7 @@ fn pid_alive(pid: u32) -> bool {
         // Field 3 is the state; `Z` is a zombie, `X` dead.
         Ok(stat) => {
             let state = stat.rsplit(')').next().and_then(|r| r.split_whitespace().next());
-            // The program itself must be `p2p-offers` (argv[0]), not merely a path containing it:
+            // The program itself must be `p2p-market-discovery` (argv[0]), not merely a path containing it:
             // the repository folder has the same name.
             let cmd_ok = std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|c| {
                 let argv0 = c.split(|b| *b == 0).next().unwrap_or_default();
@@ -306,17 +306,20 @@ fn pid_alive(pid: u32) -> bool {
 }
 
 /// File name of the daemon binary.
-pub const DAEMON_BIN: &str = "p2p-offers";
+pub const DAEMON_BIN: &str = "p2p-market-discovery";
 
-/// `p2p-offers` next to this executable, or `$P2P_OFFERS_BIN`.
+/// `p2p-market-discovery` next to this executable, or `$P2P_MARKET_DISCOVERY_BIN`.
 pub fn daemon_binary() -> Result<PathBuf> {
-    if let Ok(p) = std::env::var("P2P_OFFERS_BIN") {
+    if let Ok(p) = std::env::var("P2P_MARKET_DISCOVERY_BIN") {
         return Ok(PathBuf::from(p));
     }
     let exe = std::env::current_exe()?;
     let bin = exe.with_file_name(DAEMON_BIN);
     if !bin.exists() {
-        bail!("{} not found: build it with `cargo build --release -p p2p-offers` or set P2P_OFFERS_BIN", bin.display());
+        bail!(
+            "{} not found: build it with `cargo build --release -p p2p-market-discovery` or set P2P_MARKET_DISCOVERY_BIN",
+            bin.display()
+        );
     }
     Ok(bin)
 }

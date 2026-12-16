@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::*;
-use offer_node::mode::onion3_label_for_pubkey;
-use offer_node::{Config, KeyType, MakerSigningKey, Node, NodeError, NodeHandle};
+use discovery_node::mode::onion3_label_for_pubkey;
+use discovery_node::{Config, KeyType, MakerSigningKey, Node, NodeError, NodeHandle};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 

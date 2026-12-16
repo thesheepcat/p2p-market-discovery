@@ -1,6 +1,6 @@
 apiVersion: 1
 providers:
-  - name: offer-testbed
+  - name: discovery-testbed
     folder: ""
     type: file
     disableDeletion: false

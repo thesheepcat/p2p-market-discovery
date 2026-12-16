@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""satkas taker over the p2p-offers JSON-RPC API (WebSocket).
+"""satkas taker over the p2p-market-discovery JSON-RPC API (WebSocket).
 
 Keeps a live list of the makers that are ONLINE: reads the current list, then applies every
 change. Prices and amounts are not on the network: ask a maker at its swap endpoint.
@@ -9,7 +9,7 @@ Setup:
     pip install "websockets>=14"
 
 Run (optionally only makers a taker can swap KAS into BTC with):
-    python satkas-integration/examples/python/taker_jsonrpc.py --data-dir ~/.p2p-offers [--from KAS --to BTC]
+    python satkas-integration/examples/python/taker_jsonrpc.py --data-dir ~/.p2p-market-discovery [--from KAS --to BTC]
 """
 import argparse
 import asyncio
@@ -111,7 +111,7 @@ async def main(args) -> None:
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--data-dir", default=os.path.expanduser("~/.p2p-offers"))
+    p.add_argument("--data-dir", default=os.path.expanduser("~/.p2p-market-discovery"))
     p.add_argument("--url", default="ws://127.0.0.1:9470")
     p.add_argument("--from", dest="from_asset", help="only makers a taker can swap this asset away to")
     p.add_argument("--to", dest="to_asset", help="only makers a taker can receive this asset from")

@@ -836,6 +836,77 @@ dependencies = [
 ]
 
 [[package]]
+name = "discovery-integration-tests"
+version = "0.1.0"
+dependencies = [
+ "discovery-node",
+ "futures",
+ "hex",
+ "http",
+ "jsonrpsee",
+ "k256",
+ "libp2p",
+ "p2p-market-discovery",
+ "prost",
+ "rand 0.8.8",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tonic",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "discovery-node"
+version = "0.1.0"
+dependencies = [
+ "data-encoding",
+ "ed25519-dalek",
+ "figment",
+ "futures",
+ "governor",
+ "hex",
+ "k256",
+ "libp2p",
+ "prometheus-client",
+ "prost",
+ "prost-build",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sha3",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-socks",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "discovery-testbed"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "discovery-node",
+ "futures",
+ "hex",
+ "libp2p",
+ "p2p-market-discovery",
+ "prost",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tonic",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "displaydoc"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2775,77 +2846,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "offer-integration-tests"
-version = "0.1.0"
-dependencies = [
- "futures",
- "hex",
- "http",
- "jsonrpsee",
- "k256",
- "libp2p",
- "offer-node",
- "p2p-offers",
- "prost",
- "rand 0.8.8",
- "serde_json",
- "tempfile",
- "tokio",
- "tonic",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "offer-node"
-version = "0.1.0"
-dependencies = [
- "data-encoding",
- "ed25519-dalek",
- "figment",
- "futures",
- "governor",
- "hex",
- "k256",
- "libp2p",
- "prometheus-client",
- "prost",
- "prost-build",
- "rand 0.8.8",
- "serde",
- "serde_json",
- "sha2",
- "sha3",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-socks",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "offer-testbed"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "futures",
- "hex",
- "libp2p",
- "offer-node",
- "p2p-offers",
- "prost",
- "rand 0.8.8",
- "serde",
- "serde_json",
- "tokio",
- "tonic",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "oid-registry"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2877,17 +2877,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
-name = "p2p-offers"
+name = "p2p-market-discovery"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "discovery-node",
  "futures",
  "hex",
  "http",
  "hyper-util",
  "jsonrpsee",
- "offer-node",
  "prost",
  "rand 0.8.8",
  "serde",

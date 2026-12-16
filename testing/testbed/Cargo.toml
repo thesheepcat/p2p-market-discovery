@@ -1,6 +1,6 @@
 [package]
-name = "offer-testbed"
-description = "Local test network for p2p-offers: Docker Compose or native processes, scenarios and metrics"
+name = "discovery-testbed"
+description = "Local test network for p2p-market-discovery: Docker Compose or native processes, scenarios and metrics"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,8 +8,8 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-offer-node = { path = "../../crates/offer-node" }
-p2p-offers = { path = "../.." }
+discovery-node = { path = "../../crates/discovery-node" }
+p2p-market-discovery = { path = "../.." }
 tokio = { workspace = true, features = ["process"] }
 futures.workspace = true
 libp2p.workspace = true

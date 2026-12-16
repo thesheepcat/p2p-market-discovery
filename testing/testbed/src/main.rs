@@ -1,4 +1,4 @@
-//! `offer-testbed`: a local test network of maker-announcement nodes (Docker Compose or native
+//! `discovery-testbed`: a local test network of maker-announcement nodes (Docker Compose or native
 //! processes), with scenarios that measure propagation, expiry, offline announcements, fresh-taker
 //! sync, load, churn
 //! and resistance to an invalid-message attacker.
@@ -31,7 +31,7 @@ use report::Report;
 use scenarios::Ctx;
 
 #[derive(Parser)]
-#[command(version, about = "Local test network for p2p-offers")]
+#[command(version, about = "Local test network for p2p-market-discovery")]
 struct Cli {
     /// Testbed directory (created by `generate`).
     #[arg(short, long, global = true, default_value = "testing/testbed/runs/current")]
@@ -73,7 +73,7 @@ enum Cmd {
         /// Run the core nodes as dedicated bootstrap nodes (no topic, short sessions).
         #[arg(long)]
         bootstrap_mode: bool,
-        #[arg(long, default_value = "p2p-offers-testbed:latest")]
+        #[arg(long, default_value = "p2p-market-discovery-testbed:latest")]
         image: String,
         #[arg(long, default_value = "info")]
         log_level: String,
@@ -81,11 +81,11 @@ enum Cmd {
         #[arg(long)]
         force: bool,
     },
-    /// Build the Docker image (p2p-offers + offer-testbed) from the repository.
+    /// Build the Docker image (p2p-market-discovery + discovery-testbed) from the repository.
     Build {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
-        #[arg(long, default_value = "p2p-offers-testbed:latest")]
+        #[arg(long, default_value = "p2p-market-discovery-testbed:latest")]
         image: String,
     },
     /// Start the regular nodes and wait until they are connected.
@@ -229,9 +229,9 @@ async fn main() -> Result<()> {
                 tb.dir.display()
             );
             if tb.backend == BackendKind::Docker {
-                println!("next: offer-testbed build   (once)   then   offer-testbed up [--monitoring]");
+                println!("next: discovery-testbed build   (once)   then   discovery-testbed up [--monitoring]");
             } else {
-                println!("next: offer-testbed up");
+                println!("next: discovery-testbed up");
             }
             Ok(())
         }

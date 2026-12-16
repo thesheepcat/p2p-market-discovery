@@ -1,8 +1,8 @@
 {
-  "name": "p2p-offers-satkas-examples",
+  "name": "p2p-market-discovery-satkas-examples",
   "private": true,
   "type": "module",
-  "description": "satkas maker and taker examples for the p2p-offers gRPC and JSON-RPC APIs",
+  "description": "satkas maker and taker examples for the p2p-market-discovery gRPC and JSON-RPC APIs",
   "engines": {
     "node": ">=22.18"
   },

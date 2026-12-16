@@ -24,7 +24,7 @@ HEADER = """\
 #   docker compose down -v
 
 x-node: &node
-  image: p2p-offers-tor:latest
+  image: p2p-market-discovery-tor:latest
   init: true
   restart: unless-stopped
   environment: &node-env
@@ -33,7 +33,7 @@ x-node: &node
     LOG_LEVEL: ${{LOG_LEVEL:-info}}
 
 x-client: &client
-  image: p2p-offers-tor-clients:latest
+  image: p2p-market-discovery-tor-clients:latest
   init: true
   restart: unless-stopped
   user: "${{PUID:-1000}}:${{PGID:-1000}}"

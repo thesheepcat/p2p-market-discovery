@@ -1,12 +1,12 @@
-# p2p-offers configuration (daemon and embedded node). Every value shown is the default unless marked "required".
-# Environment variables override file values: P2P_OFFERS__<SECTION>__<KEY>, e.g.
-#   P2P_OFFERS__CONNECTIONS__MIN_PEERS=12
+# p2p-market-discovery configuration (daemon and embedded node). Every value shown is the default unless marked "required".
+# Environment variables override file values: P2P_MARKET_DISCOVERY__<SECTION>__<KEY>, e.g.
+#   P2P_MARKET_DISCOVERY__CONNECTIONS__MIN_PEERS=12
 
 network_mode = "clearnet"            # "tor" | "clearnet"  (required)
-data_dir     = "~/.p2p-offers"       # node key, peers.json, .cookie, node.sock
+data_dir     = "~/.p2p-market-discovery"       # node key, peers.json, .cookie, node.sock
 bootstrap_node = false               # true: dedicated bootstrap node. Joins no topic, hands out
                                      # peer addresses and hangs up after bootstrap.session_secs.
-                                     # Env: P2P_OFFERS__BOOTSTRAP_NODE=true
+                                     # Env: P2P_MARKET_DISCOVERY__BOOTSTRAP_NODE=true
 
 # Required when network_mode = "tor". Tor itself runs outside the node; in torrc:
 #   SocksPort 9050

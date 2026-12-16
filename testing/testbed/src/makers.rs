@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use offer_node::{KeyType, MakerOffline, MakerOnline, MakerSigningKey, SwapDirection};
+use discovery_node::{KeyType, MakerOffline, MakerOnline, MakerSigningKey, SwapDirection};
 use rand::Rng;
 use rand::seq::SliceRandom;
 use tokio::sync::Semaphore;

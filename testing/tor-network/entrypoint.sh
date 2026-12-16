@@ -1,6 +1,6 @@
 #!/bin/bash
 # One Tor-mode node: starts this container's tor (SOCKS proxy and hidden service), waits until it
-# has joined the Tor network, writes node.toml and runs p2p-offers as the host user (PUID/PGID), so
+# has joined the Tor network, writes node.toml and runs p2p-market-discovery as the host user (PUID/PGID), so
 # the API socket and cookie in the mounted /data are reachable from the host and the client
 # containers.
 #
@@ -149,7 +149,7 @@ done
 : > /data/node.log
 chown "$OWNER" /data /data/node.toml /data/node.log
 
-RUN=(p2p-offers --config /data/node.toml)
+RUN=(p2p-market-discovery --config /data/node.toml)
 if [ -n "${PUID:-}" ]; then
     RUN=(setpriv --reuid="$PUID" --regid="${PGID:-$PUID}" --clear-groups --inh-caps=-all -- "${RUN[@]}")
 fi

@@ -5,10 +5,10 @@
 use std::sync::{Arc, LazyLock, Mutex};
 
 use libfuzzer_sys::fuzz_target;
-use offer_node::config::MakersConfig;
-use offer_node::maker::store::MakerStore;
-use offer_node::maker::validate::{Validator, ValidatorConfig};
-use offer_node::{NetworkMode, NoSpamGuard};
+use discovery_node::config::MakersConfig;
+use discovery_node::maker::store::MakerStore;
+use discovery_node::maker::validate::{Validator, ValidatorConfig};
+use discovery_node::{NetworkMode, NoSpamGuard};
 
 const NOW: u64 = 1_800_000_000_000;
 

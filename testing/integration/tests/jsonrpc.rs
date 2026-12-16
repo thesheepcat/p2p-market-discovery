@@ -4,6 +4,8 @@
 
 use std::time::Duration;
 
+use discovery_integration_tests::{free_port, sign_like_python};
+use discovery_node::{Config, Node};
 use http::{HeaderMap, HeaderValue};
 use jsonrpsee::core::ClientError;
 use jsonrpsee::core::client::{ClientT, Subscription, SubscriptionClientT};
@@ -11,9 +13,7 @@ use jsonrpsee::core::params::ObjectParams;
 use jsonrpsee::http_client::HttpClientBuilder;
 use jsonrpsee::rpc_params;
 use jsonrpsee::ws_client::WsClientBuilder;
-use offer_integration_tests::{free_port, sign_like_python};
-use offer_node::{Config, Node};
-use p2p_offers::jsonrpc::{JsonRpcServer, codes};
+use p2p_market_discovery::jsonrpc::{JsonRpcServer, codes};
 use serde_json::Value;
 
 const ALLOWED_ORIGIN: &str = "http://localhost:5173";
@@ -52,7 +52,7 @@ async fn jsonrpc_api_roundtrip() {
     cfg_b.bootstrap.peers = vec![format!("/ip4/127.0.0.1/tcp/{port_a}/p2p/{}", handle_a.peer_id())];
     let (node_b, handle_b) = Node::start(cfg_b).await.unwrap();
 
-    let cookie = p2p_offers::write_cookie(dir_a.path()).unwrap();
+    let cookie = p2p_market_discovery::write_cookie(dir_a.path()).unwrap();
     let server =
         JsonRpcServer::start(handle_a.clone(), "127.0.0.1:0".parse().unwrap(), Some(cookie.clone()), vec![ALLOWED_ORIGIN.into()])
             .await
@@ -124,7 +124,7 @@ async fn jsonrpc_api_roundtrip() {
     // Plain HTTP works for calls (not for the subscription).
     let http = HttpClientBuilder::default().set_headers(headers(&[("authorization", &cookie)])).build(&http_url).unwrap();
     let m: Value = http.request("metrics", rpc_params![]).await.unwrap();
-    assert!(m["openmetrics"].as_str().unwrap().contains("offer_node_published_total{result=\"ok\"} 1"));
+    assert!(m["openmetrics"].as_str().unwrap().contains("market_discovery_published_total{result=\"ok\"} 1"));
 
     // Errors carry JSON-RPC codes.
     let e = client.request::<Value, _>("publishSigned", params(&[("envelope_hex", "zz")])).await.unwrap_err();

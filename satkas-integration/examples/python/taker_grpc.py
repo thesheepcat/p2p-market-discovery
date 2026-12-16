@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""satkas taker over the p2p-offers gRPC API (Unix socket).
+"""satkas taker over the p2p-market-discovery gRPC API (Unix socket).
 
 Keeps a live list of the makers that are ONLINE: reads the current list, then applies every
 change. Prices and amounts are not on the network: ask a maker at its swap endpoint.
 
 Setup, from the repository root:
     pip install grpcio grpcio-tools protobuf
-    python -m grpc_tools.protoc -I proto -I crates/offer-node/proto \\
+    python -m grpc_tools.protoc -I proto -I crates/discovery-node/proto \\
         --python_out=satkas-integration/examples/python/gen \\
         --grpc_python_out=satkas-integration/examples/python/gen \\
-        proto/api.proto crates/offer-node/proto/makers.proto
+        proto/api.proto crates/discovery-node/proto/makers.proto
 
 Run (optionally only makers a taker can swap KAS into BTC with):
-    python satkas-integration/examples/python/taker_grpc.py --data-dir ~/.p2p-offers [--from KAS --to BTC]
+    python satkas-integration/examples/python/taker_grpc.py --data-dir ~/.p2p-market-discovery [--from KAS --to BTC]
 """
 import argparse
 import asyncio
@@ -82,7 +82,7 @@ async def main(args) -> None:
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--data-dir", default=os.path.expanduser("~/.p2p-offers"))
+    p.add_argument("--data-dir", default=os.path.expanduser("~/.p2p-market-discovery"))
     p.add_argument("--from", dest="from_asset", help="only makers a taker can swap this asset away to")
     p.add_argument("--to", dest="to_asset", help="only makers a taker can receive this asset from")
     try:

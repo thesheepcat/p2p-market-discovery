@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::*;
-use offer_node::{KeyType, MakerSigningKey, NoSpamGuard, Node, NodeOptions, SystemClock};
+use discovery_node::{KeyType, MakerSigningKey, NoSpamGuard, Node, NodeOptions, SystemClock};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn bootstrap_node_introduces_peers_and_hangs_up() {
@@ -46,11 +46,11 @@ async fn bootstrap_node_introduces_peers_and_hangs_up() {
     assert!(s.bootstrap_node);
     assert_eq!(s.mesh.mesh_peers, 0);
     let stray = MakerSigningKey::generate(KeyType::Ed25519).sign_online(sample_online(seed.now_ms(), 1, 180_000));
-    assert!(matches!(seed.publish_signed(stray).await, Err(offer_node::NodeError::BootstrapNode)));
+    assert!(matches!(seed.publish_signed(stray).await, Err(discovery_node::NodeError::BootstrapNode)));
     let idle = wait_for(Duration::from_secs(20), || async { seed.status().await.unwrap().connected_peers == 0 }).await;
     assert!(idle, "bootstrap node still holds connections: {:?}", seed.status().await.unwrap().peers.len());
     let m = seed.metrics().render();
-    assert!(m.contains("offer_node_bootstrap_sessions_total{end=\"expired\"}"), "{m}");
+    assert!(m.contains("market_discovery_bootstrap_sessions_total{end=\"expired\"}"), "{m}");
 
     // Announcements propagate among the regular nodes without it.
     let maker = MakerSigningKey::generate(KeyType::Ed25519);

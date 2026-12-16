@@ -1,4 +1,4 @@
-//! Configuration: TOML file plus `P2P_OFFERS__<SECTION>__<KEY>` environment overrides, validated
+//! Configuration: TOML file plus `P2P_MARKET_DISCOVERY__<SECTION>__<KEY>` environment overrides, validated
 //! at startup. Any inconsistency is a hard error: a misconfigured node never falls back to a
 //! less private setup.
 
@@ -16,8 +16,8 @@ pub use crate::maker::store::FullStorePolicy;
 use crate::mode::{NetworkMode, address_allowed, parse_onion_host_port, peer_id_of};
 
 /// Prefix of environment variables that override file values, e.g.
-/// `P2P_OFFERS__CONNECTIONS__MIN_PEERS=12`.
-pub const ENV_PREFIX: &str = "P2P_OFFERS__";
+/// `P2P_MARKET_DISCOVERY__CONNECTIONS__MIN_PEERS=12`.
+pub const ENV_PREFIX: &str = "P2P_MARKET_DISCOVERY__";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -220,7 +220,7 @@ pub enum LogFormat {
 }
 
 fn default_data_dir() -> PathBuf {
-    PathBuf::from("~/.p2p-offers")
+    PathBuf::from("~/.p2p-market-discovery")
 }
 fn default_socks_proxy() -> String {
     "127.0.0.1:9050".into()

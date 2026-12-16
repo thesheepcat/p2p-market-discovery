@@ -1,9 +1,9 @@
 # satkas integration
 
-How a satkas maker and a satkas taker use a local `p2p-offers` daemon. The maker announces that it is ONLINE (or OFFLINE), and the taker follows which makers are online. The daemon joins the peer-to-peer network; satkas never talks to other nodes directly.
+How a satkas maker and a satkas taker use a local `p2p-market-discovery` daemon. The maker announces that it is ONLINE (or OFFLINE), and the taker follows which makers are online. The daemon joins the peer-to-peer network; satkas never talks to other nodes directly.
 
 ```
-satkas maker ──"I'm ONLINE"──▶ p2p-offers daemon ◀──── peer-to-peer network ────▶ p2p-offers daemon ──online makers, events──▶ satkas taker
+satkas maker ──"I'm ONLINE"──▶ p2p-market-discovery daemon ◀──── peer-to-peer network ────▶ p2p-market-discovery daemon ──online makers, events──▶ satkas taker
                                                                                                                                 │
 satkas maker's swap server ◀──────────────────────── quotes, swap (directly, not through the network) ───────────────────────────┘
 ```
@@ -43,11 +43,11 @@ The daemon offers the same calls through two APIs. Use either; a maker and a tak
 | Libraries | Python `grpcio`, Node `@grpc/grpc-js` | Python `websockets`, Node `ws`, the browser's `WebSocket` |
 | Reachable from a browser | no | yes, with `allowed_origins` |
 
-Both carry signed announcements in the same protobuf format ([`makers.proto`](../crates/offer-node/proto/makers.proto)): gRPC as bytes, JSON-RPC as hex. A maker therefore needs protobuf for signing whichever API it uses; a JSON-RPC taker needs no protobuf at all.
+Both carry signed announcements in the same protobuf format ([`makers.proto`](../crates/discovery-node/proto/makers.proto)): gRPC as bytes, JSON-RPC as hex. A maker therefore needs protobuf for signing whichever API it uses; a JSON-RPC taker needs no protobuf at all.
 
 ## 2. Connecting
 
-**Cookie.** At every start the daemon writes a random cookie to `<data_dir>/.cookie`, readable only by its owner. Every request must carry it. Read the file when connecting, since it changes whenever the daemon restarts. The default `data_dir` is `~/.p2p-offers`.
+**Cookie.** At every start the daemon writes a random cookie to `<data_dir>/.cookie`, readable only by its owner. Every request must carry it. Read the file when connecting, since it changes whenever the daemon restarts. The default `data_dir` is `~/.p2p-market-discovery`.
 
 For local development and testing only, `[api] require_cookie = false` in `node.toml` turns the check off on both APIs: requests without the cookie are accepted, and a cookie that is sent is ignored. Any local process can then use the daemon, publishing included, and the daemon logs a warning at startup. The JSON-RPC origin check stays on. Clients should still send the cookie, since a production daemon requires it. The examples always send it when the `.cookie` file exists.
 
@@ -288,7 +288,7 @@ The examples need a running daemon with at least one peer, since a node without 
 
 Run them from the repository root unless noted:
 
-- The Python examples use `~/.p2p-offers` and the JSON-RPC ones `ws://127.0.0.1:9470`; change these with `--data-dir` and `--url`.
+- The Python examples use `~/.p2p-market-discovery` and the JSON-RPC ones `ws://127.0.0.1:9470`; change these with `--data-dir` and `--url`.
 - The makers take `--secret-hex` (the 32-byte satkas node key in hex; a random key when left out), `--swap-endpoint` and `--direction FROM:TO`. `--direction` can be repeated and defaults to `KAS:BTC` and `BTC:KAS`.
 - The takers take an optional `--from` / `--to` direction filter.
 - Stop a maker with Ctrl+C (or SIGTERM) to send its `MakerOffline`.
@@ -297,10 +297,10 @@ Run them from the repository root unless noted:
 
 ```sh
 pip install grpcio grpcio-tools protobuf coincurve "websockets>=14"
-python -m grpc_tools.protoc -I proto -I crates/offer-node/proto \
+python -m grpc_tools.protoc -I proto -I crates/discovery-node/proto \
     --python_out=satkas-integration/examples/python/gen \
     --grpc_python_out=satkas-integration/examples/python/gen \
-    proto/api.proto crates/offer-node/proto/makers.proto
+    proto/api.proto crates/discovery-node/proto/makers.proto
 
 python satkas-integration/examples/python/taker_grpc.py --from KAS
 python satkas-integration/examples/python/maker_jsonrpc.py --swap-endpoint swap.example.com --direction KAS:BTC --direction KAS:LN

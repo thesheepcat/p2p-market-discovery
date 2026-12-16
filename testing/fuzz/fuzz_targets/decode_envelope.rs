@@ -2,7 +2,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use offer_node::maker::model::{Envelope, MakerOffline, MakerOnline, envelope};
+use discovery_node::maker::model::{Envelope, MakerOffline, MakerOnline, envelope};
 use prost::Message;
 
 fuzz_target!(|data: &[u8]| {

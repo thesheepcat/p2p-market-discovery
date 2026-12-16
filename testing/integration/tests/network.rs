@@ -6,12 +6,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::*;
-use futures::FutureExt;
-use offer_node::maker::validate::Step;
-use offer_node::{
+use discovery_node::maker::validate::Step;
+use discovery_node::{
     Clock, KeyType, MakerEvent, MakerOffline, MakerSigningKey, ManualClock, NodeError, NodeEvent, RemovalReason, SwapDirection,
     SystemClock,
 };
+use futures::FutureExt;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn announcement_reaches_20_nodes_within_2_seconds() {

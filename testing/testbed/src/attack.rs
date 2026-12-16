@@ -7,12 +7,12 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use clap::Args;
+use discovery_node::maker::model::{Envelope, Signed, TOPIC, envelope};
 use futures::StreamExt;
 use libp2p::gossipsub::{self, IdentTopic, MessageAuthenticity, ValidationMode};
 use libp2p::multiaddr::Protocol;
 use libp2p::swarm::SwarmEvent;
 use libp2p::{Multiaddr, PeerId, SwarmBuilder, noise, tcp, yamux};
-use offer_node::maker::model::{Envelope, Signed, TOPIC, envelope};
 use prost::Message as _;
 use serde_json::json;
 
@@ -78,7 +78,7 @@ pub async fn run(a: AttackArgs) -> Result<()> {
         .with_behaviour(|_| {
             let cfg = gossipsub::ConfigBuilder::default()
                 .validation_mode(ValidationMode::Anonymous)
-                .message_id_fn(|m: &gossipsub::Message| offer_node::gossip::message_id(&m.data))
+                .message_id_fn(|m: &gossipsub::Message| discovery_node::gossip::message_id(&m.data))
                 .heartbeat_interval(Duration::from_millis(500))
                 .build()
                 .expect("valid gossipsub config");

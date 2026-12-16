@@ -9,8 +9,8 @@
 //! the node:
 //!
 //! ```no_run
-//! # async fn demo() -> Result<(), offer_node::NodeError> {
-//! use offer_node::{Config, Node};
+//! # async fn demo() -> Result<(), discovery_node::NodeError> {
+//! use discovery_node::{Config, Node};
 //! let config = Config::load(std::path::Path::new("node.toml"))?;
 //! let (node, handle) = Node::start(config).await?;
 //! let makers = handle.online_makers().await?;

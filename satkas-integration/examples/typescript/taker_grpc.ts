@@ -1,11 +1,11 @@
-// satkas taker over the p2p-offers gRPC API (Unix socket).
+// satkas taker over the p2p-market-discovery gRPC API (Unix socket).
 //
 // Keeps a live list of the makers that are ONLINE: reads the current list, then applies every
 // change. Prices and amounts are not on the network: ask a maker at its swap endpoint.
 //
 // Setup (in this folder):  npm install
 // Run (Node.js 22.18 or later runs TypeScript directly), optionally only makers serving KAS->BTC:
-//   node taker_grpc.ts --data-dir ~/.p2p-offers [--from KAS --to BTC]
+//   node taker_grpc.ts --data-dir ~/.p2p-market-discovery [--from KAS --to BTC]
 
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -40,7 +40,7 @@ function readCookie(dataDir: string): string | undefined {
 
 function connect(dataDir: string) {
   const def = protoLoader.loadSync(join(repo, "proto/api.proto"), {
-    includeDirs: [join(repo, "crates/offer-node/proto")],
+    includeDirs: [join(repo, "crates/discovery-node/proto")],
     keepCase: true, // snake_case field names, as in the .proto files
     oneofs: true, // NodeEvent.kind names the event type
     defaults: true, // empty lists as [] rather than missing
@@ -65,7 +65,7 @@ function put(online: OnlineMakers, m: any) {
 
 const { values: args } = parseArgs({
   options: {
-    "data-dir": { type: "string", default: join(homedir(), ".p2p-offers") },
+    "data-dir": { type: "string", default: join(homedir(), ".p2p-market-discovery") },
     from: { type: "string" }, // only makers a taker can swap this asset away to
     to: { type: "string" }, // only makers a taker can receive this asset from
   },

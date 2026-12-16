@@ -1,4 +1,4 @@
-//! APIs of `p2p-offers`, both with cookie authentication: gRPC over a Unix domain socket (this
+//! APIs of `p2p-market-discovery`, both with cookie authentication: gRPC over a Unix domain socket (this
 //! module) and JSON-RPC 2.0 over a loopback WebSocket or HTTP ([`jsonrpc`]).
 
 #![forbid(unsafe_code)]
@@ -8,9 +8,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 
+use discovery_node::{MakerEvent, NodeError, NodeEvent, NodeHandle, RemovalReason, StoredMaker};
 use futures::{Stream, StreamExt};
 use hyper_util::rt::TokioIo;
-use offer_node::{MakerEvent, NodeError, NodeEvent, NodeHandle, RemovalReason, StoredMaker};
 use tokio::net::{UnixListener, UnixStream};
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 use tokio_stream::wrappers::{BroadcastStream, UnixListenerStream};

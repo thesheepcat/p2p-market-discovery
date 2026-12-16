@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use clap::Args;
-use p2p_offers::pb;
+use p2p_market_discovery::pb;
 use rand::Rng;
 use rand::seq::SliceRandom;
 use serde::Serialize;
@@ -62,7 +62,7 @@ impl Ctx {
     async fn ready_nodes(&self) -> Result<Vec<usize>> {
         let nodes = self.running().await;
         if nodes.len() < 2 {
-            bail!("{} regular nodes running: start the testbed with `offer-testbed up`", nodes.len());
+            bail!("{} regular nodes running: start the testbed with `discovery-testbed up`", nodes.len());
         }
         eprintln!("waiting for {} nodes to be connected and meshed...", nodes.len());
         self.cluster.wait_ready(&nodes, READY_TIMEOUT).await?;
@@ -1090,7 +1090,8 @@ pub async fn rotation(ctx: &Ctx, p: RotationParams) -> Result<Report> {
         for k in 0..nodes.len() {
             let d = match (&before[k], &after[k]) {
                 (Some(a), Some(b)) => {
-                    b.sum("offer_node_rotations_total", &[("result", r)]) - a.sum("offer_node_rotations_total", &[("result", r)])
+                    b.sum("market_discovery_rotations_total", &[("result", r)])
+                        - a.sum("market_discovery_rotations_total", &[("result", r)])
                 }
                 _ => 0.0,
             };
@@ -1218,7 +1219,7 @@ pub async fn join(ctx: &Ctx, p: JoinParams) -> Result<Report> {
             (Some(a), Some(b)) => b.sum(name, filter) - a.sum(name, filter),
             _ => 0.0,
         };
-        let denied = delta("offer_node_connections_denied_total", &[]);
+        let denied = delta("market_discovery_connections_denied_total", &[]);
         denied_total += denied;
         core_rows.push(json!({
             "node": ctx.tb.nodes[c].name,
@@ -1226,8 +1227,8 @@ pub async fn join(ctx: &Ctx, p: JoinParams) -> Result<Report> {
             "peak_inbound": core_peak[k],
             "inbound_15s_after": settled[k],
             "denied": denied,
-            "sessions_expired": delta("offer_node_bootstrap_sessions_total", &[("end", "expired")]),
-            "sessions_evicted": delta("offer_node_bootstrap_sessions_total", &[("end", "evicted")]),
+            "sessions_expired": delta("market_discovery_bootstrap_sessions_total", &[("end", "expired")]),
+            "sessions_evicted": delta("market_discovery_bootstrap_sessions_total", &[("end", "evicted")]),
             "bytes": delta("libp2p_bandwidth_bytes_total", &[]),
         }));
     }

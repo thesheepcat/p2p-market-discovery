@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""satkas maker over the p2p-offers gRPC API (Unix socket).
+"""satkas maker over the p2p-market-discovery gRPC API (Unix socket).
 
 Announces "I'm ONLINE" (a signed MakerOnline: the swap directions served and the swap endpoint)
 every 60 seconds, and "I'm OFFLINE" (a signed MakerOffline) on Ctrl+C or SIGTERM. Prices and
@@ -7,13 +7,13 @@ amounts are not published: takers ask the maker directly at its swap endpoint.
 
 Setup, from the repository root:
     pip install grpcio grpcio-tools protobuf coincurve
-    python -m grpc_tools.protoc -I proto -I crates/offer-node/proto \\
+    python -m grpc_tools.protoc -I proto -I crates/discovery-node/proto \\
         --python_out=satkas-integration/examples/python/gen \\
         --grpc_python_out=satkas-integration/examples/python/gen \\
-        proto/api.proto crates/offer-node/proto/makers.proto
+        proto/api.proto crates/discovery-node/proto/makers.proto
 
 Run:
-    python satkas-integration/examples/python/maker_grpc.py --data-dir ~/.p2p-offers \\
+    python satkas-integration/examples/python/maker_grpc.py --data-dir ~/.p2p-market-discovery \\
         --secret-hex <satkas node key> --swap-endpoint <where takers reach the swap server> \\
         --direction KAS:BTC --direction BTC:KAS
 """
@@ -123,7 +123,7 @@ async def main(args) -> None:
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--data-dir", default=os.path.expanduser("~/.p2p-offers"))
+    p.add_argument("--data-dir", default=os.path.expanduser("~/.p2p-market-discovery"))
     p.add_argument("--secret-hex", help="32-byte secp256k1 secret key, hex (default: a random key)")
     p.add_argument("--swap-endpoint", required=True)
     p.add_argument("--direction", action="append", metavar="FROM:TO",
