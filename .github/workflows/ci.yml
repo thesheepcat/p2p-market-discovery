@@ -24,9 +24,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      # A prebuilt binary rather than cargo-deny-action, which builds a Docker image from Docker Hub.
+      - uses: taiki-e/install-action@v2
         with:
-          command: check advisories licenses bans sources
+          tool: cargo-deny
+      - run: cargo deny check advisories licenses bans sources
       - uses: rustsec/audit-check@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
@@ -64,7 +66,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
-      - run: docker build -t p2p-market-discovery-testbed:latest -f testing/testbed/Dockerfile .
+      - run: docker build --build-arg REGISTRY=mirror.gcr.io/library -t p2p-market-discovery-testbed:latest -f testing/testbed/Dockerfile .
       - run: cargo build --release -p discovery-testbed
       - name: Compose file is valid
         run: |
