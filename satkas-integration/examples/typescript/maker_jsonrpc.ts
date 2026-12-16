@@ -94,7 +94,7 @@ class JsonRpc {
       const waiter = this.pending.get(msg.id);
       if (!waiter) return;
       this.pending.delete(msg.id);
-      // Error codes: -32602 invalid input, 1001 no peer on the makers topic, 1002 shutting down, 1003 internal.
+      // Error codes: -32602 invalid input, 1001 no peer on the makers topic, 1002 shutting down, 1003 internal, 1004 bootstrap node.
       msg.error ? waiter.fail(new Error(`${msg.error.code}: ${msg.error.message}`)) : waiter.ok(msg.result);
     });
   }

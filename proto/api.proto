@@ -53,8 +53,11 @@ message OnlineMakersResponse {
 }
 
 message EventsRequest {
-  // Optional: only maker_online / maker_updated events of makers serving a matching direction.
-  // maker_offline and connectivity events are always sent.
+  // Optional: follow only makers serving a matching direction. maker_online is sent when a maker
+  // enters that view (it came online, or a refresh added a matching direction), maker_updated
+  // while it stays in it, and maker_offline with reason NO_LONGER_MATCHES when a refresh drops
+  // every matching direction. maker_offline for other reasons and connectivity events are
+  // always sent.
   DirectionFilter filter = 1;
 }
 
@@ -64,6 +67,9 @@ message MakerWentOffline {
     ANNOUNCED = 1;  // the maker published MakerOffline
     EXPIRED = 2;    // no refresh before expires_at_ms
     EVICTED = 3;    // pushed out of the node's full list by a newer announcement
+    // Filtered Events stream only: the maker is still online, but its latest announcement no
+    // longer serves a direction matching the filter. Drop it from the filtered list.
+    NO_LONGER_MATCHES = 4;
   }
   makers.v1.KeyType key_type = 1;
   string maker_pubkey_hex = 2;

@@ -23,7 +23,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use discovery_node::{MakerEvent, NodeError, NodeEvent, NodeHandle, RemovalReason, StoredMaker};
+use discovery_node::{FilteredMakerEvent, MakerId, NodeError, NodeEvent, NodeHandle, RemovalReason, StoredMaker};
 use jsonrpsee::server::{
     HttpBody, HttpRequest, HttpResponse, PendingSubscriptionSink, RpcModule, Server, ServerConfig, ServerHandle,
     SubscriptionMessage,
@@ -48,6 +48,8 @@ pub mod codes {
     pub const NOT_ENOUGH_PEERS: i32 = 1001;
     pub const SHUTTING_DOWN: i32 = 1002;
     pub const INTERNAL: i32 = 1003;
+    /// A dedicated bootstrap node joins no topic and cannot publish.
+    pub const BOOTSTRAP_NODE: i32 = 1004;
 }
 
 fn error(code: i32, message: impl Into<String>) -> ErrorObjectOwned {
@@ -56,8 +58,9 @@ fn error(code: i32, message: impl Into<String>) -> ErrorObjectOwned {
 
 fn to_error(e: NodeError) -> ErrorObjectOwned {
     let code = match e {
-        NodeError::Validation(_) | NodeError::BootstrapNode => codes::INVALID_PARAMS,
+        NodeError::Validation(_) => codes::INVALID_PARAMS,
         NodeError::InsufficientPeers => codes::NOT_ENOUGH_PEERS,
+        NodeError::BootstrapNode => codes::BOOTSTRAP_NODE,
         NodeError::Shutdown => codes::SHUTTING_DOWN,
         _ => codes::INTERNAL,
     };
@@ -102,25 +105,32 @@ pub fn maker_json(m: &StoredMaker) -> Value {
     })
 }
 
-/// A node event as JSON; `None` filters it out. The direction filter applies to `maker_online`
-/// and `maker_updated` only.
+fn went_offline_json(maker: &MakerId, reason: &str) -> Value {
+    json!({
+        "kind": "maker_offline",
+        "maker_pubkey_hex": maker.pubkey_hex(),
+        "key_type": maker.key_type.as_str_name(),
+        "reason": reason,
+    })
+}
+
+/// A node event as JSON; `None` filters it out. The direction filter shapes maker events as
+/// [`discovery_node::MakerEvent::filtered`] describes.
 pub fn event_json(event: &NodeEvent, from: &str, to: &str) -> Option<Value> {
     Some(match event {
-        NodeEvent::Maker(MakerEvent::Online(m)) if m.matches(from, to) => json!({"kind": "maker_online", "maker": maker_json(m)}),
-        NodeEvent::Maker(MakerEvent::Updated(m)) if m.matches(from, to) => {
-            json!({"kind": "maker_updated", "maker": maker_json(m)})
-        }
-        NodeEvent::Maker(MakerEvent::Offline { maker, reason }) => json!({
-            "kind": "maker_offline",
-            "maker_pubkey_hex": maker.pubkey_hex(),
-            "key_type": maker.key_type.as_str_name(),
-            "reason": match reason {
-                RemovalReason::Announced => "announced",
-                RemovalReason::Expired => "expired",
-                RemovalReason::Evicted => "evicted",
-            },
-        }),
-        NodeEvent::Maker(_) => return None,
+        NodeEvent::Maker(e) => match e.filtered(from, to)? {
+            FilteredMakerEvent::Online(m) => json!({"kind": "maker_online", "maker": maker_json(m)}),
+            FilteredMakerEvent::Updated(m) => json!({"kind": "maker_updated", "maker": maker_json(m)}),
+            FilteredMakerEvent::Offline { maker, reason } => went_offline_json(
+                &maker,
+                match reason {
+                    RemovalReason::Announced => "announced",
+                    RemovalReason::Expired => "expired",
+                    RemovalReason::Evicted => "evicted",
+                },
+            ),
+            FilteredMakerEvent::NoLongerMatches { maker } => went_offline_json(&maker, "no_longer_matches"),
+        },
         NodeEvent::PeerConnected { peer, outbound } => {
             json!({"kind": "peer_connected", "peer_id": peer.to_string(), "outbound": outbound})
         }

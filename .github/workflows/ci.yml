@@ -45,7 +45,7 @@ jobs:
           $T generate --backend native --nodes 10 --late 1 --out testing/testbed/runs/ci
           $T --dir testing/testbed/runs/ci up
           $T --dir testing/testbed/runs/ci run propagation --samples 10 --interval-ms 200
-          $T --dir testing/testbed/runs/ci run cancel --books 3
+          $T --dir testing/testbed/runs/ci run offline --makers 3
           $T --dir testing/testbed/runs/ci run adversary --duration-s 10
       - if: always()
         run: ./target/release/discovery-testbed --dir testing/testbed/runs/ci down || true
@@ -82,13 +82,3 @@ jobs:
           cd testing/fuzz
           cargo fuzz run decode_envelope -- -max_total_time=120
           cargo fuzz run validate -- -max_total_time=120
-
-  # Manually triggered: SOCKS5 transport against a real Tor daemon.
-  real-tor:
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - run: sudo apt-get update && sudo apt-get install -y protobuf-compiler tor
-      - run: echo "Real-Tor network test is part of the local test environment (to be added)."

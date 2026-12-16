@@ -44,7 +44,7 @@ class JsonRpc {
       const waiter = this.pending.get(msg.id);
       if (!waiter) return;
       this.pending.delete(msg.id);
-      // Error codes: -32602 invalid input, 1001 no peer on the makers topic, 1002 shutting down, 1003 internal.
+      // Error codes: -32602 invalid input, 1001 no peer on the makers topic, 1002 shutting down, 1003 internal, 1004 bootstrap node.
       msg.error ? waiter.fail(new Error(`${msg.error.code}: ${msg.error.message}`)) : waiter.ok(msg.result);
     });
   }
@@ -99,7 +99,7 @@ rpc.onEvent = (event) => {
     case "maker_updated":
       put(event.maker);
       break;
-    case "maker_offline": // reason: announced, expired or evicted
+    case "maker_offline": // reason: announced, expired, evicted or no_longer_matches
       online.drop(event.maker_pubkey_hex, event.reason);
       break;
     case "lagged": // this client fell behind and missed events: reload the list

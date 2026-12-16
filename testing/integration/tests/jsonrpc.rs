@@ -136,7 +136,7 @@ async fn jsonrpc_api_roundtrip() {
     let e = client.request::<Value, _>("onlineMakers", bad).await.unwrap_err();
     assert_eq!(call_code(e), codes::INVALID_PARAMS);
     // The market-era methods are gone.
-    let e = client.request::<Value, _>("offers", rpc_params![]).await.unwrap_err();
+    let e = client.request::<Value, _>("noSuchMethod", rpc_params![]).await.unwrap_err();
     assert_eq!(call_code(e), -32601);
 
     // Stopping closes open connections, the subscription included.

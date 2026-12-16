@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 
-use discovery_node::{MakerEvent, NodeError, NodeEvent, NodeHandle, RemovalReason, StoredMaker};
+use discovery_node::{FilteredMakerEvent, MakerId, NodeError, NodeEvent, NodeHandle, RemovalReason, StoredMaker};
 use futures::{Stream, StreamExt};
 use hyper_util::rt::TokioIo;
 use tokio::net::{UnixListener, UnixStream};
@@ -203,23 +203,33 @@ fn filter_parts(f: &Option<pb::DirectionFilter>) -> (String, String) {
     f.as_ref().map(|f| (f.from_asset.clone(), f.to_asset.clone())).unwrap_or_default()
 }
 
+fn went_offline_pb(maker: &MakerId, reason: pb::maker_went_offline::Reason) -> pb::node_event::Kind {
+    pb::node_event::Kind::MakerOffline(pb::MakerWentOffline {
+        key_type: maker.key_type as i32,
+        maker_pubkey_hex: maker.pubkey_hex(),
+        reason: reason as i32,
+    })
+}
+
 /// Maps a node event to the API; `None` filters it out. The direction filter (`from`, `to`,
-/// empty = any) applies to `maker_online` and `maker_updated` only.
+/// empty = any) shapes maker events as [`discovery_node::MakerEvent::filtered`] describes.
 pub fn event_to_pb(event: &NodeEvent, from: &str, to: &str) -> Option<pb::NodeEvent> {
+    use pb::maker_went_offline::Reason;
     use pb::node_event::Kind;
     let kind = match event {
-        NodeEvent::Maker(MakerEvent::Online(m)) if m.matches(from, to) => Kind::MakerOnline(online_maker_to_pb(m)),
-        NodeEvent::Maker(MakerEvent::Updated(m)) if m.matches(from, to) => Kind::MakerUpdated(online_maker_to_pb(m)),
-        NodeEvent::Maker(MakerEvent::Offline { maker, reason }) => Kind::MakerOffline(pb::MakerWentOffline {
-            key_type: maker.key_type as i32,
-            maker_pubkey_hex: maker.pubkey_hex(),
-            reason: match reason {
-                RemovalReason::Announced => pb::maker_went_offline::Reason::Announced as i32,
-                RemovalReason::Expired => pb::maker_went_offline::Reason::Expired as i32,
-                RemovalReason::Evicted => pb::maker_went_offline::Reason::Evicted as i32,
-            },
-        }),
-        NodeEvent::Maker(_) => return None,
+        NodeEvent::Maker(e) => match e.filtered(from, to)? {
+            FilteredMakerEvent::Online(m) => Kind::MakerOnline(online_maker_to_pb(m)),
+            FilteredMakerEvent::Updated(m) => Kind::MakerUpdated(online_maker_to_pb(m)),
+            FilteredMakerEvent::Offline { maker, reason } => went_offline_pb(
+                &maker,
+                match reason {
+                    RemovalReason::Announced => Reason::Announced,
+                    RemovalReason::Expired => Reason::Expired,
+                    RemovalReason::Evicted => Reason::Evicted,
+                },
+            ),
+            FilteredMakerEvent::NoLongerMatches { maker } => went_offline_pb(&maker, Reason::NoLongerMatches),
+        },
         NodeEvent::PeerConnected { peer, outbound } => {
             Kind::PeerConnected(pb::PeerEvent { peer_id: peer.to_string(), outbound: *outbound })
         }

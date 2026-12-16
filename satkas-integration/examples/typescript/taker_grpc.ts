@@ -88,7 +88,7 @@ events.on("data", (event: any) => {
     case "maker_updated":
       put(online, event[event.kind]);
       break;
-    case "maker_offline": // reason: ANNOUNCED, EXPIRED or EVICTED
+    case "maker_offline": // reason: ANNOUNCED, EXPIRED, EVICTED or NO_LONGER_MATCHES
       online.drop(event.maker_offline.maker_pubkey_hex, event.maker_offline.reason);
       break;
     case "lagged": // this client fell behind and missed events: reload the list

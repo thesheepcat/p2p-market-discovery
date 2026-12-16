@@ -1,6 +1,6 @@
 [package]
 name = "p2p-market-discovery"
-description = "P2P offer propagation daemon: an discovery-node with a gRPC API on a Unix socket and a JSON-RPC API on a loopback port"
+description = "P2P market-maker discovery daemon: a discovery-node with a gRPC API on a Unix socket and a JSON-RPC API on a loopback port"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

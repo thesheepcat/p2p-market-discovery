@@ -73,7 +73,7 @@ async def main(args) -> None:
         if kind in ("maker_online", "maker_updated"):
             m = getattr(event, kind)
             makers.put(m.maker_pubkey_hex, m.announcement)
-        elif kind == "maker_offline":  # reason: ANNOUNCED, EXPIRED or EVICTED
+        elif kind == "maker_offline":  # reason: ANNOUNCED, EXPIRED, EVICTED or NO_LONGER_MATCHES
             reason = api_pb2.MakerWentOffline.Reason.Name(event.maker_offline.reason)
             makers.drop(event.maker_offline.maker_pubkey_hex, reason)
         elif kind == "lagged":  # this client fell behind and missed events: reload the list

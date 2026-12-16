@@ -78,10 +78,14 @@ impl Step {
         }
     }
 
-    /// Clock skew, stale duplicates and a full local list are not malice.
+    /// Clock skew, stale duplicates and a full local list are not malice. Neither is a rate-limited
+    /// message: every node keeps its own token buckets, so a relay cannot know that this node has
+    /// already spent the maker's burst on copies that came another way. Rejecting it would let a
+    /// maker with a free key feed different nodes different messages and make honest relays
+    /// penalize, and graylist, each other.
     pub fn outcome(self) -> Outcome {
         match self {
-            Step::Time | Step::Sequence | Step::Capacity => Outcome::Ignore,
+            Step::Time | Step::Sequence | Step::RateLimit | Step::Capacity => Outcome::Ignore,
             _ => Outcome::Reject,
         }
     }
@@ -182,6 +186,30 @@ impl Validator {
                 self.validate_offline(signed, body, store, now_ms).map(ValidMessage::Offline)
             }
             None => fail(Step::Decode, "empty envelope"),
+        }
+    }
+
+    /// Whether `data` is a message this node has already accepted and still holds: the stored
+    /// `MakerOnline` of its maker, byte for byte, or a signed `MakerOffline` with the sequence of
+    /// the offline announcement that took its maker off the list. Publishing such a message again
+    /// is a retry (e.g. after [`NodeError::InsufficientPeers`](crate::NodeError::InsufficientPeers)),
+    /// not a replay. Consumes no rate-limit token.
+    pub fn already_applied(&self, data: &[u8], store: &MakerStore, now_ms: u64) -> bool {
+        let Ok(envelope) = Envelope::decode(data) else { return false };
+        match envelope.kind {
+            Some(envelope::Kind::Online(signed)) => {
+                let Ok(body) = MakerOnline::decode(signed.body.as_slice()) else { return false };
+                let Ok(maker) = header(body.version, body.key_type, &body.maker_pubkey) else { return false };
+                body.expires_at_ms > now_ms && store.get(&maker).is_some_and(|s| s.envelope == data)
+            }
+            Some(envelope::Kind::Offline(signed)) => {
+                let Ok(body) = MakerOffline::decode(signed.body.as_slice()) else { return false };
+                let Ok(maker) = header(body.version, body.key_type, &body.maker_pubkey) else { return false };
+                store.offline_sequence(&maker) == Some(body.sequence)
+                    && self.check_time(body.created_at_ms, now_ms).is_ok()
+                    && verify(&maker, BodyKind::Offline, &signed.body, &signed.signature).is_ok()
+            }
+            None => false,
         }
     }
 
@@ -517,7 +545,7 @@ mod tests {
         let mut m = sample();
         m.sequence = 4;
         let err = check(&v, &s, &key.sign_online(m)).unwrap_err();
-        assert_eq!((err.step, err.outcome()), (Step::RateLimit, Outcome::Reject));
+        assert_eq!((err.step, err.outcome()), (Step::RateLimit, Outcome::Ignore));
         // Another maker is unaffected.
         let other = MakerSigningKey::generate(KeyType::Ed25519);
         assert!(check(&v, &s, &other.sign_online(sample())).is_ok());
@@ -552,6 +580,38 @@ mod tests {
         let events = s.apply(check(&v, &s, &k2.sign_online(newer)).unwrap(), NOW);
         assert!(matches!(events[0], MakerEvent::Offline { reason: RemovalReason::Evicted, .. }));
         assert_eq!(s.len(), 1);
+    }
+
+    #[test]
+    fn already_applied_recognizes_retries_only() {
+        let v = validator();
+        let mut s = MakerStore::new(100, 180_000);
+        let key = MakerSigningKey::generate(KeyType::Ed25519);
+        let env = key.sign_online(sample());
+        assert!(!v.already_applied(&env, &s, NOW));
+        s.apply(check(&v, &s, &env).unwrap(), NOW);
+        // The held announcement: a retry. A different one with the same sequence: not.
+        assert!(v.already_applied(&env, &s, NOW));
+        assert_eq!(step_of(check(&v, &s, &env)), Step::Sequence);
+        let mut other = sample();
+        other.swap_endpoint = "other.example.com".into();
+        assert!(!v.already_applied(&key.sign_online(other), &s, NOW));
+        // Once expired it is no retry.
+        assert!(!v.already_applied(&env, &s, NOW + 180_000));
+
+        let off = key.sign_offline(MakerOffline { version: 1, created_at_ms: NOW, sequence: 2, ..Default::default() });
+        assert!(!v.already_applied(&off, &s, NOW));
+        s.apply(check(&v, &s, &off).unwrap(), NOW);
+        assert!(v.already_applied(&off, &s, NOW));
+        // The withdrawn announcement is not held any more.
+        assert!(!v.already_applied(&env, &s, NOW));
+        // A forged offline with the right sequence does not pass.
+        let forger = MakerSigningKey::generate(KeyType::Ed25519);
+        let mut forged = Envelope::decode(off.as_slice()).unwrap();
+        if let Some(envelope::Kind::Offline(sig)) = &mut forged.kind {
+            sig.signature = forger.sign(BodyKind::Offline, &sig.body);
+        }
+        assert!(!v.already_applied(&forged.encode_to_vec(), &s, NOW));
     }
 
     #[test]

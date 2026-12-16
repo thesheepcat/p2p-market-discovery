@@ -155,8 +155,9 @@ The daemon checks the message exactly like one received from the network, stores
 | The message breaks a rule above, or the hex is malformed | `INVALID_ARGUMENT` | `-32602` |
 | No peer on the makers topic yet (the node has just started) | `FAILED_PRECONDITION` | `1001` |
 | The daemon is shutting down | `UNAVAILABLE` | `1002` |
+| The daemon is a dedicated bootstrap node | `FAILED_PRECONDITION` | `1004` |
 
-A failed refresh needs no special handling: the next one tries again.
+A failed refresh needs no special handling: the next one tries again. After "no peer on the makers topic" the daemon has already stored the message, so you can also publish the same envelope again: the daemon recognizes it as a retry and broadcasts it once more, instead of refusing it as a stale sequence.
 
 ## 4. Taker
 
@@ -166,7 +167,7 @@ A failed refresh needs no special handling: the next one tries again.
 2. Read the current online makers with `OnlineMakers` and add each one to the list.
 3. Apply every event:
    - `maker_online` or `maker_updated`: add or replace the maker;
-   - `maker_offline`: drop the maker;
+   - `maker_offline`: drop the maker (with a filter, reason `NO_LONGER_MATCHES` means it is still online but no longer serves a matching direction);
    - `lagged`: read `OnlineMakers` again.
 4. To swap, pick a maker serving the wanted direction and contact it at its `swap_endpoint`.
 
@@ -177,7 +178,13 @@ Both calls take an optional **direction filter** `{from_asset, to_asset}`, taker
 - `{from_asset: "KAS", to_asset: "BTC"}` returns makers a taker can swap KAS into BTC with;
 - `{from_asset: "LN"}` returns makers that accept LN.
 
-On the event stream the filter applies to `maker_online` and `maker_updated`. `maker_offline` events are always sent, because they carry only the maker key: drop the key if you hold it, and ignore it otherwise.
+On the event stream the filter keeps the list to the makers serving a matching direction:
+
+- `maker_online` when a maker enters that list: it came online, or a refresh added a matching direction;
+- `maker_updated` while it stays in it;
+- `maker_offline` with reason `NO_LONGER_MATCHES` (`no_longer_matches` in JSON-RPC) when a refresh drops every matching direction. The maker is still online, just no longer for this filter.
+
+Other `maker_offline` events are always sent, because they carry only the maker key: drop the key if you hold it, and ignore it otherwise.
 
 A daemon that has just started knows no makers yet. It learns each maker from that maker's next announcement, so the list fills within about 60 to 90 seconds.
 
@@ -199,7 +206,7 @@ An `OnlineMaker` holds:
 
 - `maker_online`: a maker not listed before, as an `OnlineMaker`;
 - `maker_updated`: a refresh, as an `OnlineMaker`;
-- `maker_offline`: a `MakerWentOffline` with `key_type`, `maker_pubkey_hex` and `reason` (`ANNOUNCED`, `EXPIRED` or `EVICTED`);
+- `maker_offline`: a `MakerWentOffline` with `key_type`, `maker_pubkey_hex` and `reason` (`ANNOUNCED`, `EXPIRED`, `EVICTED`, or `NO_LONGER_MATCHES` on a filtered stream);
 - `lagged`, with `missed`;
 - `peer_connected`, `peer_disconnected`, `below_min_peers` and `publish_failed`.
 
@@ -241,7 +248,7 @@ A `maker`:
 Event `kind`s:
 
 - `maker_online` and `maker_updated`, each with `maker`;
-- `maker_offline`, with `maker_pubkey_hex`, `key_type` and `reason` (`announced`, `expired` or `evicted`);
+- `maker_offline`, with `maker_pubkey_hex`, `key_type` and `reason` (`announced`, `expired`, `evicted`, or `no_longer_matches` on a filtered subscription);
 - `lagged`, with `missed`;
 - `peer_connected`, `peer_disconnected`, `below_min_peers` and `publish_failed`.
 
@@ -264,6 +271,7 @@ Event `kind`s:
 | No peer on the makers topic | `FAILED_PRECONDITION` | `1001` |
 | Daemon shutting down | `UNAVAILABLE` | `1002` |
 | Internal error | `INTERNAL` | `1003` |
+| Publishing on a dedicated bootstrap node | `FAILED_PRECONDITION` | `1004` |
 
 ## 7. Browser or Electron taker
 

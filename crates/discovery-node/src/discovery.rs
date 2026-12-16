@@ -171,6 +171,11 @@ impl Backoff {
         self.current = (self.current * 2).min(self.max);
     }
 
+    /// Whether the next attempt has been allowed for at least `for_` without one being made.
+    pub fn idle(&self, now: Instant, for_: Duration) -> bool {
+        now >= self.next_at + for_
+    }
+
     pub fn reset(&mut self) {
         self.current = self.min;
     }
@@ -227,5 +232,8 @@ mod tests {
         assert_eq!(b.current(), Duration::from_secs(300));
         b.reset();
         assert_eq!(b.current(), Duration::from_secs(5));
+        let next = now + Duration::from_secs(300);
+        assert!(!b.idle(next + Duration::from_secs(59), Duration::from_secs(60)));
+        assert!(b.idle(next + Duration::from_secs(60), Duration::from_secs(60)));
     }
 }

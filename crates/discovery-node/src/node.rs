@@ -45,6 +45,9 @@ const RANDOM_WALK_INTERVAL: Duration = Duration::from_secs(600);
 const DIAL_BACKOFF_MIN: Duration = Duration::from_secs(5);
 const DIAL_BACKOFF_MAX: Duration = Duration::from_secs(300);
 const MAX_DIAL_FAILURES: u32 = 3;
+/// Dial backoff and failure count of a peer are forgotten once it has not been dialed for this
+/// long after its backoff ran out.
+const DIAL_STATE_TTL: Duration = Duration::from_secs(1800);
 /// Connections younger than this are not trimmed: a joining node needs time for its Kademlia
 /// bootstrap through the peer it reached first.
 const TRIM_GRACE: Duration = Duration::from_secs(15);
@@ -343,6 +346,7 @@ impl Runtime {
                 _ = maintenance.tick() => self.maintain_connections(),
                 _ = housekeeping.tick() => {
                     self.validator.housekeeping();
+                    self.prune_dial_state();
                     self.save_known_peers();
                 }
                 _ = walk.tick() => {
@@ -400,14 +404,16 @@ impl Runtime {
             return Err(NodeError::BootstrapNode);
         }
         let now = self.now_ms();
-        let valid = match self.validator.validate(&envelope, &self.store, now) {
-            Ok(v) => v,
+        match self.validator.validate(&envelope, &self.store, now) {
+            Ok(valid) => self.apply(valid, now),
+            // The same message again, e.g. after InsufficientPeers: broadcast it once more. If an
+            // earlier publish got through, GossipSub answers Duplicate, which is fine.
+            Err(e) if e.step == Step::Sequence && self.validator.already_applied(&envelope, &self.store, now) => {}
             Err(e) => {
                 self.metrics.published("invalid");
                 return Err(NodeError::Validation(e));
             }
-        };
-        self.apply(valid, now);
+        }
         match self.swarm.behaviour_mut().gossipsub.publish(gossip::topic(), envelope) {
             Ok(_) | Err(PublishError::Duplicate) => {
                 self.metrics.published("ok");
@@ -497,7 +503,7 @@ impl Runtime {
         for event in events {
             self.metrics.maker_event(match &event {
                 MakerEvent::Online(_) => "online",
-                MakerEvent::Updated(_) => "updated",
+                MakerEvent::Updated { .. } => "updated",
                 MakerEvent::Offline { reason: RemovalReason::Announced, .. } => "offline_announced",
                 MakerEvent::Offline { reason: RemovalReason::Evicted, .. } => "evicted",
                 MakerEvent::Offline { reason: RemovalReason::Expired, .. } => "expired",
@@ -788,7 +794,7 @@ impl Runtime {
         if total_excess == 0 && in_excess == 0 {
             return;
         }
-        let min_outbound = c.min_outbound;
+        let (min_outbound, min_peers) = (c.min_outbound, c.min_peers);
         let nearly_full = total >= total_cap || inbound >= in_cap;
         let grace = if nearly_full { TRIM_GRACE_FULL } else { TRIM_GRACE };
         let gs = &self.swarm.behaviour().gossipsub;
@@ -803,7 +809,8 @@ impl Runtime {
         let (mut closed, mut closed_in) = (0, 0);
         for (_, _, outbound, peer) in candidates {
             let (need_total, need_in) = (closed < total_excess, closed_in < in_excess);
-            if !need_total && !need_in {
+            // Inbound trimming, like total trimming, never goes below min_peers.
+            if (!need_total && !need_in) || total - closed <= min_peers {
                 break;
             }
             if outbound {
@@ -845,6 +852,16 @@ impl Runtime {
             self.blocked_until.remove(&p);
             self.swarm.behaviour_mut().blocked.unblock_peer(p);
         }
+    }
+
+    /// Forgets the dial backoff and failure count of peers not dialed for a while, so peers that
+    /// came and went through Kademlia do not accumulate over a long run.
+    fn prune_dial_state(&mut self) {
+        let now = Instant::now();
+        let dialing = &self.dialing;
+        self.dial_backoff.retain(|p, b| dialing.contains(p) || !b.idle(now, DIAL_STATE_TTL));
+        let backoff = &self.dial_backoff;
+        self.dial_failures.retain(|p, _| backoff.contains_key(p));
     }
 
     fn save_known_peers(&mut self) {

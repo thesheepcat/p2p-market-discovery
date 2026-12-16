@@ -86,11 +86,16 @@ impl StoredMaker {
     /// Whether the maker matches an optional direction filter: an empty `from_asset` or `to_asset`
     /// matches any asset.
     pub fn matches(&self, from_asset: &str, to_asset: &str) -> bool {
-        self.online
-            .directions
-            .iter()
-            .any(|d| (from_asset.is_empty() || d.from_asset == from_asset) && (to_asset.is_empty() || d.to_asset == to_asset))
+        directions_match(&self.online.directions, from_asset, to_asset)
     }
+}
+
+/// Whether any of `directions` matches an optional direction filter: an empty `from_asset` or
+/// `to_asset` matches any asset.
+pub fn directions_match(directions: &[SwapDirection], from_asset: &str, to_asset: &str) -> bool {
+    directions
+        .iter()
+        .any(|d| (from_asset.is_empty() || d.from_asset == from_asset) && (to_asset.is_empty() || d.to_asset == to_asset))
 }
 
 /// A validated `MakerOffline`.

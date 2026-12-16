@@ -39,7 +39,7 @@ class OnlineMakers:
 class JsonRpcError(Exception):
     def __init__(self, code: int, message: str):
         super().__init__(f"{code}: {message}")
-        self.code = code  # -32602 invalid input, 1001 no peer to publish to, 1002 shutting down, 1003 internal
+        self.code = code  # -32602 invalid input, 1001 no peer to publish to, 1002 shutting down, 1003 internal, 1004 bootstrap node
 
 
 class JsonRpc:
@@ -103,7 +103,7 @@ async def main(args) -> None:
         while (event := await rpc.events.get()) is not None:
             if event["kind"] in ("maker_online", "maker_updated"):
                 makers.put(event["maker"])
-            elif event["kind"] == "maker_offline":  # reason: announced, expired or evicted
+            elif event["kind"] == "maker_offline":  # reason: announced, expired, evicted or no_longer_matches
                 makers.drop(event["maker_pubkey_hex"], event["reason"])
             elif event["kind"] == "lagged":  # this client fell behind and missed events: reload the list
                 await load()

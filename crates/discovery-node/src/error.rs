@@ -32,7 +32,9 @@ pub enum NodeError {
     Listen { addr: String, reason: String },
     #[error("announcement rejected by local validation: {0}")]
     Validation(#[from] ValidationError),
-    #[error("no peers on the makers topic; the announcement is stored locally but was not propagated")]
+    #[error(
+        "no peers on the makers topic: the message is stored locally but was not propagated; publish the same envelope again to retry"
+    )]
     InsufficientPeers,
     #[error("a bootstrap node joins no topic and cannot publish")]
     BootstrapNode,

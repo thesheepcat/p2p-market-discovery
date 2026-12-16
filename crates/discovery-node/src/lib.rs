@@ -44,7 +44,7 @@ pub mod proto {
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use config::Config;
 pub use error::{ConfigError, NodeError};
-pub use events::{MakerEvent, MeshInfo, NodeEvent, NodeStatus, PeerInfo, RemovalReason};
+pub use events::{FilteredMakerEvent, MakerEvent, MeshInfo, NodeEvent, NodeStatus, PeerInfo, RemovalReason};
 pub use maker::model::{
     Feature, KeyType, MakerId, MakerOffline, MakerOnline, StoredMaker, SwapDirection, TrustProof, validate_asset,
 };

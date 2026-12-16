@@ -1,6 +1,6 @@
 [package]
 name = "discovery-node"
-description = "P2P node that propagates signed market-maker offer books over Tor or clearnet"
+description = "P2P node that propagates signed market-maker online/offline announcements over Tor or clearnet"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

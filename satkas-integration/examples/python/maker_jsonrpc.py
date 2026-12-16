@@ -83,7 +83,7 @@ def signed_offline(secret: bytes) -> bytes:
 class JsonRpcError(Exception):
     def __init__(self, code: int, message: str):
         super().__init__(f"{code}: {message}")
-        self.code = code  # -32602 invalid input, 1001 no peer to publish to, 1002 shutting down, 1003 internal
+        self.code = code  # -32602 invalid input, 1001 no peer to publish to, 1002 shutting down, 1003 internal, 1004 bootstrap node
 
 
 class JsonRpc:
