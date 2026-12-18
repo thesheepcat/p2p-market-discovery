@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use anyhow::Context;
-use clap::{Parser, Subcommand, ValueEnum};
-use discovery_node::{KeyType, MakerSigningKey};
+use clap::{Parser, Subcommand};
+use discovery_node::MakerSigningKey;
 use p2p_market_announcer::config::LogFormat;
 use p2p_market_announcer::{Announcer, Config, DiscoveryClient, check_daemon};
 
@@ -25,17 +25,8 @@ enum Command {
     Run,
     /// Check the configuration and the daemon, print what would be announced, publish nothing.
     Check,
-    /// Print a new random maker key, ready to paste into the [maker] section.
-    GenerateKey {
-        #[arg(long, value_enum, default_value_t = KeyArg::Secp256k1)]
-        key_type: KeyArg,
-    },
-}
-
-#[derive(Clone, Copy, Debug, ValueEnum)]
-enum KeyArg {
-    Secp256k1,
-    Ed25519,
+    /// Print a new random secp256k1 maker key, ready to paste into the [maker] section.
+    GenerateKey,
 }
 
 fn init_logging(config: &Config) {
@@ -61,19 +52,13 @@ async fn shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
-fn generate_key(key_type: KeyArg) {
-    let (name, secret, key) = loop {
+fn generate_key() {
+    let (secret, key) = loop {
         let secret: [u8; 32] = rand::random();
-        match key_type {
-            KeyArg::Ed25519 => break ("ed25519", secret, MakerSigningKey::ed25519_from_bytes(&secret)),
-            KeyArg::Secp256k1 => {
-                if let Ok(k) = MakerSigningKey::secp256k1_from_bytes(&secret) {
-                    break ("secp256k1", secret, k);
-                }
-            }
+        if let Ok(k) = MakerSigningKey::secp256k1_from_bytes(&secret) {
+            break (secret, k);
         }
     };
-    println!("key_type       = \"{name}\"");
     println!("secret_key_hex = \"{}\"", hex::encode(secret));
     println!("# maker public key: {}", key.maker_id().pubkey_hex());
 }
@@ -81,7 +66,7 @@ fn generate_key(key_type: KeyArg) {
 async fn check(config: &Config) -> anyhow::Result<()> {
     let announcer = Announcer::from_config(config)?;
     let id = announcer.maker_id();
-    println!("maker key      {} ({})", id.pubkey_hex(), if id.key_type == KeyType::Ed25519 { "ed25519" } else { "secp256k1" });
+    println!("maker key      {} (secp256k1)", id.pubkey_hex());
     let t = config.template()?;
     let dirs: Vec<String> = t.directions.iter().map(|d| d.to_string()).collect();
     println!("swap types     {} (announced as {})", config.maker.swap_types.join(", "), dirs.join(", "));
@@ -103,8 +88,8 @@ async fn check(config: &Config) -> anyhow::Result<()> {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
-    if let Some(Command::GenerateKey { key_type }) = args.command {
-        generate_key(key_type);
+    if let Some(Command::GenerateKey) = args.command {
+        generate_key();
         return Ok(());
     }
     let config = Config::load(&args.config).with_context(|| format!("loading {}", args.config.display()))?;

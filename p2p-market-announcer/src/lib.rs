@@ -368,7 +368,7 @@ mod tests {
             swap_endpoint: endpoint.into(),
             ..Default::default()
         };
-        Announcer::new(MakerSigningKey::generate(KeyType::Ed25519), template, 180)
+        Announcer::new(MakerSigningKey::generate(KeyType::Secp256k1Schnorr), template, 180)
     }
 
     #[test]

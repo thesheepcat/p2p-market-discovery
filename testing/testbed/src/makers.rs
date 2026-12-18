@@ -1,6 +1,6 @@
 //! Simulated makers: "I'm ONLINE" announcements (a random set of swap directions and a swap
-//! endpoint), signed with fresh Ed25519 or secp256k1 Schnorr keys, and a fleet that refreshes
-//! them periodically through random nodes.
+//! endpoint), signed with fresh secp256k1 Schnorr keys as satkas makers sign them, and a fleet
+//! that refreshes them periodically through random nodes.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
@@ -30,12 +30,12 @@ pub struct SimMaker {
 }
 
 impl SimMaker {
-    /// A new maker; even ids get secp256k1 Schnorr keys, odd ids Ed25519.
+    /// A new maker with a secp256k1 Schnorr key, as a satkas maker (its node key), and a bare
+    /// host as swap endpoint, as a satkas maker announces it (no scheme, no port).
     pub fn new(id: usize) -> Self {
-        let key_type = if id.is_multiple_of(2) { KeyType::Secp256k1Schnorr } else { KeyType::Ed25519 };
-        let key = MakerSigningKey::generate(key_type);
+        let key = MakerSigningKey::generate(KeyType::Secp256k1Schnorr);
         let hex = key.maker_id().pubkey_hex();
-        Self { key, hex, sequence: 0, endpoint: format!("http://maker-{id}.testbed.local:8080") }
+        Self { key, hex, sequence: 0, endpoint: format!("maker-{id}.testbed.local") }
     }
 
     /// The next announcement: a fresh timestamp, a higher sequence and 1-4 random directions.

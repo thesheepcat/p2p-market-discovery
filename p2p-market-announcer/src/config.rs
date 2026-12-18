@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use discovery_node::maker::model::{MAX_CONTACTS, MAX_DIRECTIONS, MAX_FEATURES};
-use discovery_node::{Feature, KeyType, MakerOnline, MakerSigningKey, SwapDirection, validate_asset};
+use discovery_node::{Feature, MakerOnline, MakerSigningKey, SwapDirection, validate_asset};
 use figment::Figment;
 use figment::providers::{Env, Format, Toml};
 use serde::{Deserialize, Serialize};
@@ -67,9 +67,9 @@ pub struct DiscoveryConfig {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MakerConfig {
-    /// `secp256k1` (BIP340 Schnorr, e.g. the satkas node key) or `ed25519`.
-    pub key_type: KeyTypeName,
-    /// The maker's 32-byte secret key, hex.
+    /// The maker's 32-byte secp256k1 secret key, hex. Announcements are signed with BIP340
+    /// Schnorr, as satkas signs them; to announce a satkas maker under its own identity, this is
+    /// its satkas node key.
     pub secret_key_hex: String,
     /// satkas swap types served, e.g. `kas2btc`: see [`SWAP_TYPES`].
     pub swap_types: Vec<String>,
@@ -87,29 +87,12 @@ pub struct MakerConfig {
 impl fmt::Debug for MakerConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("MakerConfig")
-            .field("key_type", &self.key_type)
             .field("secret_key_hex", &"<redacted>")
             .field("swap_types", &self.swap_types)
             .field("swap_endpoint", &self.swap_endpoint)
             .field("contact", &self.contact)
             .field("features", &self.features)
             .finish()
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum KeyTypeName {
-    Secp256k1,
-    Ed25519,
-}
-
-impl KeyTypeName {
-    pub fn key_type(self) -> KeyType {
-        match self {
-            KeyTypeName::Secp256k1 => KeyType::Secp256k1Schnorr,
-            KeyTypeName::Ed25519 => KeyType::Ed25519,
-        }
     }
 }
 
@@ -273,12 +256,7 @@ impl Config {
         let field = "maker.secret_key_hex";
         let bytes = hex::decode(self.maker.secret_key_hex.trim()).map_err(|_| invalid(field, "not hex"))?;
         let secret: [u8; 32] = bytes.try_into().map_err(|_| invalid(field, "must be 32 bytes (64 hex characters)"))?;
-        match self.maker.key_type {
-            KeyTypeName::Ed25519 => Ok(MakerSigningKey::ed25519_from_bytes(&secret)),
-            KeyTypeName::Secp256k1 => {
-                MakerSigningKey::secp256k1_from_bytes(&secret).map_err(|_| invalid(field, "not a valid secp256k1 secret key"))
-            }
-        }
+        MakerSigningKey::secp256k1_from_bytes(&secret).map_err(|_| invalid(field, "not a valid secp256k1 secret key"))
     }
 
     /// The network swap directions of the configured swap types, in the configured order.
@@ -359,7 +337,6 @@ mod tests {
 url = "http://127.0.0.1:9470"
 
 [maker]
-key_type = "secp256k1"
 secret_key_hex = "{KEY}"
 swap_types = ["kas2btc", "btc2kas"]
 swap_endpoint = "swap.example.com"
@@ -382,7 +359,7 @@ swap_endpoint = "swap.example.com"
         assert_eq!(t.directions, vec![SwapDirection::new("KAS", "BTC"), SwapDirection::new("BTC", "KAS")]);
         assert_eq!(t.features, vec![Feature { key: "proto".into(), value: "2".into() }]);
         assert_eq!(c.announce.refresh_secs, 60);
-        assert_eq!(c.signing_key().unwrap().maker_id().key_type, KeyType::Secp256k1Schnorr);
+        assert_eq!(c.signing_key().unwrap().maker_id().key_type, discovery_node::KeyType::Secp256k1Schnorr);
         assert!(!format!("{c:?}").contains(KEY), "the secret key must not appear in Debug output");
     }
 
@@ -400,6 +377,8 @@ swap_endpoint = "swap.example.com"
         assert!(err(&toml("", "").replace("swap_endpoint = \"swap.example.com\"", "")).contains("swap_endpoint"));
         assert!(err(&toml("", "").replace("http://127.0.0.1:9470", "ws://127.0.0.1:9470")).contains("discovery.url"));
         assert!(err(&toml("unknown = 1", "")).contains("unknown"));
+        // secp256k1 only, as satkas: an ed25519 key type is not an option.
+        assert!(err(&toml("key_type = \"ed25519\"", "")).contains("key_type"));
     }
 
     #[cfg(unix)]

@@ -10,10 +10,11 @@ until [ -S /data/node.sock ] && [ -s /data/.cookie ] && [ -s /data/onion ]; do s
 echo "=== $(date -u +%FT%TZ) $NAME started on $(cat /data/onion)" >> "$LOG"
 
 case "$1" in
-    # The maker advertises its node's onion address as its swap endpoint (a Tor-mode node accepts
-    # only onion endpoints) and the satkas swap types in MAKER_SWAP_TYPES (e.g. "kas2btc btc2kas").
+    # The maker advertises its node's bare onion host as its swap endpoint, as a satkas maker does
+    # (a Tor-mode node accepts only onion endpoints, a satkas taker reaches them on port 80), and the
+    # satkas swap types in MAKER_SWAP_TYPES (e.g. "kas2btc btc2kas").
     maker)
-        set -- python -u maker_grpc.py --data-dir /data --swap-endpoint "http://$(cat /data/onion):8080"
+        set -- python -u maker_grpc.py --data-dir /data --swap-endpoint "$(cat /data/onion)"
         for t in ${MAKER_SWAP_TYPES:-kas2btc btc2kas}; do set -- "$@" --swap-type "$t"; done ;;
     taker) set -- python -u taker_grpc.py --data-dir /data ;;
     *) echo "usage: run-client.sh maker|taker" >&2; exit 2 ;;

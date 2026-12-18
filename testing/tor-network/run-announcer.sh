@@ -10,7 +10,6 @@
 #           stand for the node's onion label and peer id) and, after the first start, key.env
 # Env:
 #   CLIENT_NAME  maker-<i> (required)
-#   KEY_TYPE     secp256k1 or ed25519: type of the key made on the first start
 set -euo pipefail
 NAME=${CLIENT_NAME:?CLIENT_NAME is required}
 LOG=/logs/$NAME.log
@@ -19,16 +18,19 @@ until [ -s /data/.cookie ] && [ -s /data/onion ] && grep -q "node started" /data
 ONION=$(cat /data/onion)
 PEER_ID=$(grep -m1 "node started" /data/node.log | grep -o '12D3KooW[1-9A-HJ-NP-Za-km-z]*')
 
-# The maker key: made once, kept in /maker/key.env (mode 600), handed over in the environment.
+# The maker key, secp256k1 as a satkas node key: made once, kept in /maker/key.env (mode 600),
+# handed over in the environment. A key file from an older run holding an ed25519 key is replaced.
+if grep -q '^KEY_TYPE=ed25519' /maker/key.env 2>/dev/null; then
+    rm -f /maker/key.env
+fi
 if [ ! -s /maker/key.env ]; then
     umask 077
-    p2p-market-announcer generate-key --key-type "${KEY_TYPE:-secp256k1}" \
-        | sed -n 's/^key_type *= *"\(.*\)"$/KEY_TYPE=\1/p; s/^secret_key_hex *= *"\(.*\)"$/SECRET_KEY_HEX=\1/p' > /maker/key.env.tmp
+    p2p-market-announcer generate-key \
+        | sed -n 's/^secret_key_hex *= *"\(.*\)"$/SECRET_KEY_HEX=\1/p' > /maker/key.env.tmp
     mv /maker/key.env.tmp /maker/key.env
 fi
 # shellcheck disable=SC1091
 . /maker/key.env
-export P2P_MARKET_ANNOUNCER__MAKER__KEY_TYPE=$KEY_TYPE
 export P2P_MARKET_ANNOUNCER__MAKER__SECRET_KEY_HEX=$SECRET_KEY_HEX
 
 sed -e "s/ONION/${ONION%.onion}/g" -e "s/PEER_ID/$PEER_ID/g" /maker/announcer.toml > /tmp/announcer.toml

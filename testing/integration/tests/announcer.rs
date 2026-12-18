@@ -21,7 +21,6 @@ url = "{url}"
 cookie_file = "{}"
 
 [maker]
-key_type = "ed25519"
 secret_key_hex = "{SECRET}"
 swap_types = ["kas2btc", "btc2kas"]
 swap_endpoint = "{swap_endpoint}"

@@ -61,19 +61,16 @@ MAKER_SWAP_TYPES = [
 
 
 # Configurations of p2p-market-announcer makers (--maker-kind announcer), maker 1, 2, ...; repeats
-# after the last. ONION and PEER_ID are filled in by run-announcer.sh with the node's onion label
-# and peer id. Refresh intervals stay below the monitor's 90 s freshness window.
+# after the last. As a satkas maker does, every one signs with a secp256k1 (BIP340) key and announces
+# its node's bare onion host as swap endpoint (port 80, the only form a satkas taker can reach).
+# ONION and PEER_ID are filled in by run-announcer.sh with the node's onion label and peer id.
+# Refresh intervals stay below the monitor's 90 s freshness window.
 ANNOUNCER_MAKERS = [
-    {"key_type": "secp256k1", "swap_endpoint": "http://ONION.onion:8080", "refresh": 60, "ttl": 180,
-     "features": {"proto": "2"}},
-    {"key_type": "ed25519", "swap_endpoint": "http://ONION.onion:9000/swap", "refresh": 30, "ttl": 90,
-     "features": {"proto": "2", "min_kas": "100"}},
-    {"key_type": "secp256k1", "swap_endpoint": "ONION.onion", "refresh": 20, "ttl": 60, "retry": 2,
-     "contact": True},
-    {"key_type": "ed25519", "swap_endpoint": "https://ONION.onion/api/v2", "refresh": 45, "ttl": 120,
-     "features": {"proto": "2", "lightning": "bolt11"}},
-    {"key_type": "secp256k1", "swap_endpoint": "http://ONION.onion:8080", "refresh": 60, "ttl": 150,
-     "features": {"proto": "2", "min_kas": "500", "max_kas": "100000"}, "contact": True},
+    {"refresh": 60, "ttl": 180, "features": {"proto": "2"}},
+    {"refresh": 30, "ttl": 90, "features": {"proto": "2", "min_kas": "100"}},
+    {"refresh": 20, "ttl": 60, "retry": 2, "contact": True},
+    {"refresh": 45, "ttl": 120, "features": {"proto": "2", "lightning": "bolt11"}},
+    {"refresh": 60, "ttl": 150, "features": {"proto": "2", "min_kas": "500", "max_kas": "100000"}, "contact": True},
 ]
 
 
@@ -90,7 +87,7 @@ def announcer_toml(name, node, swap_types, c):
         "",
         "[maker]",
         f"swap_types    = [{types}]",
-        f'swap_endpoint = "{c["swap_endpoint"]}"',
+        'swap_endpoint = "ONION.onion"',
     ]
     if c.get("contact"):
         lines.append('contact       = ["/onion3/ONION:4001/p2p/PEER_ID"]')
@@ -184,8 +181,7 @@ def main():
                            f'    user: "${{PUID:-1000}}:${{PGID:-1000}}"\n'
                            f'    network_mode: "service:node-{n}"\n'
                            f'    entrypoint: ["/usr/local/bin/run-announcer.sh"]\n'
-                           f'    environment: {{ CLIENT_NAME: "maker-{i}", TINI_KILL_PROCESS_GROUP: "1", '
-                           f'KEY_TYPE: "{c["key_type"]}" }}\n'
+                           f'    environment: {{ CLIENT_NAME: "maker-{i}", TINI_KILL_PROCESS_GROUP: "1" }}\n'
                            f'    volumes: ["./runs/node-{n}:/data", "./runs/clients:/logs", '
                            f'"./runs/makers/maker-{i}:/maker"]\n')
                 continue

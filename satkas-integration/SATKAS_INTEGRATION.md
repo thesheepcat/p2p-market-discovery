@@ -237,7 +237,7 @@ A `maker`:
   "expires_at_ms": 1765562180000,
   "received_at_ms": 1765562000012,
   "directions": [{"from_asset": "KAS", "to_asset": "BTC"}, {"from_asset": "BTC", "to_asset": "KAS"}],
-  "swap_endpoint": "http://abc…xyz.onion:8080",
+  "swap_endpoint": "abc…xyz.onion",
   "contact": [],
   "features": [{"key": "proto", "value": "2"}],
   "trust_proofs": [],

@@ -14,15 +14,18 @@ cookie_file = "~/.p2p-market-discovery/.cookie"
 # request_timeout_secs = 10
 
 [maker]
-key_type       = "secp256k1"   # or "ed25519"; `p2p-market-announcer generate-key` makes a new key
+# The maker's secp256k1 secret key (announcements are signed with BIP340 Schnorr, as satkas signs
+# them): the satkas node key, so the maker is announced under its own identity. For a new key, run
+# `p2p-market-announcer generate-key`.
 secret_key_hex = "<64 hex characters>"
 # satkas swap types served: kas2btc, btc2kas, kas2sat, sat2kas. Each is announced as a swap
 # direction from the taker's side, as satkas does: kas2btc as KAS->BTC ("a taker swaps KAS into
 # BTC with this maker"), kas2sat as KAS->LN.
 swap_types     = ["kas2btc", "btc2kas"]
 # Where takers reach the maker's swap daemon: a v3 onion host on a tor network, anything else on a
-# clearnet one. Required unless `contact` is set.
-swap_endpoint  = "http://<56 characters>.onion:8080"
+# clearnet one. Required unless `contact` is set. Announce the bare onion host, as satkas does: a
+# satkas taker reaches an onion only on port 80, so it cannot use another port or a path.
+swap_endpoint  = "<56 characters>.onion"
 # Optional: multiaddrs of the maker's own p2p node, each ending with /p2p/<peer id> (at most 4).
 contact        = []
 

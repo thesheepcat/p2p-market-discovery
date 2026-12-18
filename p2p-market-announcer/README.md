@@ -15,12 +15,22 @@ A maker can instead publish from its own process through the daemon API, as desc
 
 ## What it does
 
-- Every `refresh_secs` (60 by default), it signs a new `MakerOnline` with the maker's key: the configured swap types, `swap_endpoint`, `contact` and `features`, valid for `ttl_secs`. It then publishes it with the daemon's `publishSigned`.
+- Every `refresh_secs` (60 by default), it signs a new `MakerOnline` with the maker's secp256k1 key (BIP340 Schnorr): the configured swap types, `swap_endpoint`, `contact` and `features`, valid for `ttl_secs`. It then publishes it with the daemon's `publishSigned`.
 - If the daemon is unreachable or has no peers yet, it retries every `retry_secs` with the same announcement until the next refresh. The daemon recognizes a repeated announcement as a retry.
 - On SIGINT or SIGTERM it publishes a signed `MakerOffline`, so takers drop the maker at once. If that fails, takers drop it when the last announcement expires.
 - At startup it waits for the daemon and checks the announcement against the rules for the daemon's network mode. It stops if the network would refuse the announcement, for example an onion `swap_endpoint` on a clearnet network.
 
 Sequence numbers are Unix milliseconds, so they keep increasing across restarts without stored state. The host clock must be roughly right: the network ignores announcements more than 30 s in the future.
+
+## The same announcement as satkas
+
+The announcer publishes the messages a satkas maker publishes itself: the same `MakerOnline` and `MakerOffline`, signed the same way (BIP340 over `SHA-256(domain || body)`), with the same sequence numbers and the same 180 s lifetime. For takers to see and reach the maker as they would see a satkas maker:
+
+- **Key:** use the satkas node key, the secp256k1 key satkas derives from its wallet at `m/44'/111111'/0'/0` (`node_privkey` in satkas). The maker is then announced under the identity its swap daemon signs with. Only secp256k1 keys are accepted.
+- **Swap endpoint:** announce the swap daemon's bare onion host, `<56 characters>.onion`, as satkas does. A satkas taker reaches an onion only on port 80: it cannot use an endpoint with another port or a path.
+- **One publisher per key:** do not run the announcer while satkas announces the same maker itself (`DiscoveryMakerNode`). Both would publish under the same key, and takers would see the announcement switch between the two.
+
+Unlike satkas, which announces only the swap types it currently has offers for, the announcer always announces the configured ones, and it keeps announcing while the swap daemon is down: stop it when the maker stops.
 
 ## Swap types
 
@@ -51,7 +61,7 @@ An unknown or repeated name stops the announcer at startup. A new satkas swap ty
    enabled = true
    ```
 
-2. Build, create a configuration, and add a key. Use the maker's existing key, such as the satkas node key with `key_type = "secp256k1"`, or make a new one:
+2. Build, create a configuration, and add the maker's secp256k1 key: the satkas node key (see [above](#the-same-announcement-as-satkas)), or a new one:
 
    ```sh
    cargo build --release -p p2p-market-announcer
