@@ -74,6 +74,16 @@ sequenceDiagram
     T->>M: Ask for a quote and swap, directly at the maker's swap endpoint
 ```
 
+## Install
+
+[GitHub releases](https://github.com/thesheepcat/p2p-market-discovery/releases) carry Debian packages (`.deb`) of the daemon and of [p2p-market-announcer](p2p-market-announcer/README.md), and a tarball with both binaries, for Linux amd64 and arm64 (Ubuntu 22.04+, Debian 12+):
+
+```sh
+sudo apt install ./p2p-market-discovery_<version>-1_amd64.deb   # example config in /usr/share/doc/p2p-market-discovery/
+```
+
+To publish a release, bump `version` in `[workspace.package]` of `Cargo.toml` and add its section to [CHANGELOG.md](CHANGELOG.md): once the push to `main` passes CI, the pipeline builds the packages and publishes the release `v<version>` with its notes.
+
 ## Build
 
 You need Rust 1.88 or later and `protoc` (`apt install protobuf-compiler`).
@@ -231,3 +241,7 @@ These optional parts of the specification are not built yet. Their config sectio
 
 - **Snapshot protocol (M6):** a node that has just connected does not download the current list of online makers from its peers. It fills its list from the makers' next announcements, within about 60 to 90 seconds. Config: `[snapshot]`.
 - **Proof of trust / anti-spam (M7):** maker keys cost nothing to create, so nothing stops one party from announcing many makers. The `trust_proofs` field is reserved for this, but no scheme is defined or checked yet. Config: `[anti_spam]`, where only `kind = "none"` is accepted.
+
+## License
+
+[MIT](LICENSE)

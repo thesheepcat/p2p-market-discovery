@@ -22,6 +22,11 @@ jobs:
 
   audit:
     runs-on: ubuntu-latest
+    # rustsec/audit-check reports through a check run, which the default read-only token cannot
+    # create.
+    permissions:
+      contents: read
+      checks: write
     steps:
       - uses: actions/checkout@v4
       # A prebuilt binary rather than cargo-deny-action, which builds a Docker image from Docker Hub.
@@ -89,3 +94,106 @@ jobs:
       - run: |
           cargo fuzz run --fuzz-dir testing/fuzz decode_envelope -- -max_total_time=120
           cargo fuzz run --fuzz-dir testing/fuzz validate -- -max_total_time=120
+
+  # ---- Release ------------------------------------------------------------------------------------
+  # A push to main whose workspace version (`[workspace.package] version` in Cargo.toml) has no
+  # v<version> tag yet builds the Linux packages and, once every job above has passed, publishes the
+  # GitHub release v<version> (tag included), with release notes from
+  # .github/scripts/release-notes.sh. Any other push skips these jobs.
+
+  release-version:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        run: |
+          VERSION=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "p2p-market-discovery") | .version')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" > /dev/null; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::v$VERSION is already released: bump the version in Cargo.toml to publish a new release"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::v$VERSION will be released once every check passes"
+          fi
+
+  release-package:
+    needs: release-version
+    if: needs.release-version.outputs.publish == 'true'
+    strategy:
+      matrix:
+        include:
+          # Ubuntu 22.04 (glibc 2.35): the binaries run on Ubuntu 22.04+ and Debian 12+.
+          - { arch: amd64, runner: ubuntu-22.04 }
+          - { arch: arm64, runner: ubuntu-22.04-arm }
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ needs.release-version.outputs.version }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deb
+      - run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
+      - run: cargo build --release --locked -p p2p-market-discovery -p p2p-market-announcer
+      - name: Debian packages and tarball
+        run: |
+          mkdir -p dist
+          cargo deb --no-build --locked -p p2p-market-discovery --output dist/
+          cargo deb --no-build --locked -p p2p-market-announcer --output dist/
+          N=p2p-market-discovery-v$VERSION-linux-$ARCH
+          mkdir "$N"
+          cp target/release/p2p-market-discovery target/release/p2p-market-announcer "$N/"
+          strip "$N/p2p-market-discovery" "$N/p2p-market-announcer"
+          cp node.example.toml p2p-market-announcer/announcer.example.toml README.md CHANGELOG.md LICENSE "$N/"
+          cp p2p-market-announcer/README.md "$N/README-announcer.md"
+          tar czf "dist/$N.tar.gz" "$N"
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: [release-version, release-package, test, audit, testbed-native, testbed-docker-image, fuzz-smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ needs.release-version.outputs.version }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the whole history and the tags, for the release notes
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Publish the GitHub release
+        run: |
+          if gh release view "v$VERSION" > /dev/null 2>&1; then
+            echo "::notice::v$VERSION was released meanwhile: nothing to do"
+            exit 0
+          fi
+          (cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+          .github/scripts/release-notes.sh "$VERSION" dist/SHA256SUMS > release-notes.md
+          PRERELEASE=()
+          case "$VERSION" in *-*) PRERELEASE=(--prerelease) ;; esac
+          gh release create "v$VERSION" dist/* \
+            --target "$GITHUB_SHA" \
+            --title "p2p-market-discovery v$VERSION" \
+            --notes-file release-notes.md \
+            "${PRERELEASE[@]}"

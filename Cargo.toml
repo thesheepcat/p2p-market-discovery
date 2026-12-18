@@ -30,6 +30,26 @@ serde_json.workspace = true
 [build-dependencies]
 tonic-prost-build.workspace = true
 
+# Debian package (`cargo deb`), built by the release job of .github/workflows/ci.yml.
+[package.metadata.deb]
+maintainer = "thesheepcat"
+section = "net"
+priority = "optional"
+depends = "$auto"
+recommends = "tor"
+extended-description = """\
+Joins the p2p-market-discovery peer-to-peer network (over Tor or clearnet), validates and \
+propagates signed market-maker online/offline announcements, and serves the list of online makers \
+to local clients over gRPC (Unix socket) and JSON-RPC (loopback)."""
+assets = [
+    ["target/release/p2p-market-discovery", "usr/bin/", "755"],
+    ["node.example.toml", "usr/share/doc/p2p-market-discovery/", "644"],
+    ["README.md", "usr/share/doc/p2p-market-discovery/", "644"],
+    ["CHANGELOG.md", "usr/share/doc/p2p-market-discovery/", "644"],
+]
+license-file = ["LICENSE", "0"]
+copyright = "2026, thesheepcat"
+
 [workspace]
 resolver = "3"
 members = [".", "crates/discovery-node", "p2p-market-announcer", "testing/integration", "testing/testbed"]
@@ -38,7 +58,7 @@ exclude = ["testing/fuzz"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-license = "MIT OR Apache-2.0"
+license = "MIT"
 rust-version = "1.88"
 
 [workspace.dependencies]
