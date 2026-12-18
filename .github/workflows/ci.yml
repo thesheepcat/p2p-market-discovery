@@ -41,23 +41,27 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
       - run: cargo build --release -p p2p-market-discovery -p discovery-testbed
+      # The testbed lives in the runner's temp folder: under the checkout
+      # (/home/runner/work/p2p-market-discovery/p2p-market-discovery/...) the nodes' socket paths
+      # exceed the 100-byte Unix socket limit.
       - name: 10-node smoke run
         run: |
           T=./target/release/discovery-testbed
-          $T generate --backend native --nodes 10 --late 1 --out testing/testbed/runs/ci
-          $T --dir testing/testbed/runs/ci up
-          $T --dir testing/testbed/runs/ci run propagation --samples 10 --interval-ms 200
-          $T --dir testing/testbed/runs/ci run offline --makers 3
-          $T --dir testing/testbed/runs/ci run adversary --duration-s 10
+          D=${{ runner.temp }}/tb
+          $T generate --backend native --nodes 10 --late 1 --out $D
+          $T --dir $D up
+          $T --dir $D run propagation --samples 10 --interval-ms 200
+          $T --dir $D run offline --makers 3
+          $T --dir $D run adversary --duration-s 10
       - if: always()
-        run: ./target/release/discovery-testbed --dir testing/testbed/runs/ci down || true
+        run: ./target/release/discovery-testbed --dir ${{ runner.temp }}/tb down || true
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: testbed-results
           path: |
-            testing/testbed/runs/ci/results
-            testing/testbed/runs/ci/nodes/*/node.log
+            ${{ runner.temp }}/tb/results
+            ${{ runner.temp }}/tb/nodes/*/node.log
 
   testbed-docker-image:
     runs-on: ubuntu-latest
@@ -70,8 +74,9 @@ jobs:
       - run: cargo build --release -p discovery-testbed
       - name: Compose file is valid
         run: |
-          ./target/release/discovery-testbed generate --nodes 10 --netem tor --out testing/testbed/runs/ci-docker
-          docker compose -f testing/testbed/runs/ci-docker/docker-compose.yml config --quiet
+          # In the runner's temp folder, for the same socket path limit as testbed-native.
+          ./target/release/discovery-testbed generate --nodes 10 --netem tor --out ${{ runner.temp }}/tb-docker
+          docker compose -f ${{ runner.temp }}/tb-docker/docker-compose.yml config --quiet
 
   fuzz-smoke:
     runs-on: ubuntu-latest

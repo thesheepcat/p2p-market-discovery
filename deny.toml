@@ -27,6 +27,9 @@ allow = [
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# Path dependencies between the workspace's private crates (publish = false: tests, testbed) carry
+# no version; the published crates give theirs one.
+allow-wildcard-paths = true
 
 [sources]
 unknown-registry = "deny"
