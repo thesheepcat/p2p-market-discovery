@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="718" height="420" viewBox="0 0 718 420" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif">
+<title>Trust index by amount locked and lock duration, as a heatmap from red (low) to green (high)</title>
+<rect width="718" height="420" fill="#191919"/>
+<text x="24" y="30" font-size="16" font-weight="600" fill="#efefef">Trust index by amount locked and lock duration</text>
+<text x="24" y="50" font-size="12" fill="#9c9c9c">Red is low, green is high, gray is TI 50.</text>
+<text x="24" y="90" font-size="12" font-weight="600" fill="#9c9c9c">Amount locked</text>
+<text x="199.0" y="90" font-size="12" font-weight="600" text-anchor="middle" fill="#9c9c9c">1 day</text>
+<text x="309.0" y="90" font-size="12" font-weight="600" text-anchor="middle" fill="#9c9c9c">7 days</text>
+<text x="419.0" y="90" font-size="12" font-weight="600" text-anchor="middle" fill="#9c9c9c">90 days</text>
+<text x="529.0" y="90" font-size="12" font-weight="600" text-anchor="middle" fill="#9c9c9c">365 days</text>
+<text x="639.0" y="90" font-size="12" font-weight="600" text-anchor="middle" fill="#9c9c9c">730 days</text>
+<text x="24" y="124.0" font-size="13" fill="#efefef">10,000 KAS</text>
+<rect x="145.0" y="101.0" width="108" height="38" rx="4" fill="#eb6263"><title>10,000 KAS for 1 day: TI &lt; 0.1</title></rect>
+<text x="199.0" y="124.0" font-size="13" text-anchor="middle" fill="#191919">&lt; 0.1</text>
+<rect x="255.0" y="101.0" width="108" height="38" rx="4" fill="#eb6263"><title>10,000 KAS for 7 days: TI &lt; 0.1</title></rect>
+<text x="309.0" y="124.0" font-size="13" text-anchor="middle" fill="#191919">&lt; 0.1</text>
+<rect x="365.0" y="101.0" width="108" height="38" rx="4" fill="#e96162"><title>10,000 KAS for 90 days: TI 1.0</title></rect>
+<text x="419.0" y="124.0" font-size="13" text-anchor="middle" fill="#191919">1.0</text>
+<rect x="475.0" y="101.0" width="108" height="38" rx="4" fill="#e36060"><title>10,000 KAS for 365 days: TI 3.8</title></rect>
+<text x="529.0" y="124.0" font-size="13" text-anchor="middle" fill="#191919">3.8</text>
+<rect x="585.0" y="101.0" width="108" height="38" rx="4" fill="#dc5d5e"><title>10,000 KAS for 730 days: TI 7.4</title></rect>
+<text x="639.0" y="124.0" font-size="13" text-anchor="middle" fill="#191919">7.4</text>
+<text x="24" y="164.0" font-size="13" fill="#efefef">50,000 KAS</text>
+<rect x="145.0" y="141.0" width="108" height="38" rx="4" fill="#ea6263"><title>50,000 KAS for 1 day: TI 0.3</title></rect>
+<text x="199.0" y="164.0" font-size="13" text-anchor="middle" fill="#191919">0.3</text>
+<rect x="255.0" y="141.0" width="108" height="38" rx="4" fill="#e76162"><title>50,000 KAS for 7 days: TI 1.9</title></rect>
+<text x="309.0" y="164.0" font-size="13" text-anchor="middle" fill="#191919">1.9</text>
+<rect x="365.0" y="141.0" width="108" height="38" rx="4" fill="#be5455"><title>50,000 KAS for 90 days: TI 19.8</title></rect>
+<text x="419.0" y="164.0" font-size="13" text-anchor="middle" fill="#ffffff">19.8</text>
+<rect x="475.0" y="141.0" width="108" height="38" rx="4" fill="#383838"><title>50,000 KAS for 365 days: TI 50.0</title></rect>
+<text x="529.0" y="164.0" font-size="13" text-anchor="middle" fill="#ffffff">50.0</text>
+<rect x="585.0" y="141.0" width="108" height="38" rx="4" fill="#2e7132"><title>50,000 KAS for 730 days: TI 66.7</title></rect>
+<text x="639.0" y="164.0" font-size="13" text-anchor="middle" fill="#ffffff">66.7</text>
+<text x="24" y="204.0" font-size="13" fill="#efefef">100,000 KAS</text>
+<rect x="145.0" y="181.0" width="108" height="38" rx="4" fill="#e96162"><title>100,000 KAS for 1 day: TI 1.1</title></rect>
+<text x="199.0" y="204.0" font-size="13" text-anchor="middle" fill="#191919">1.1</text>
+<rect x="255.0" y="181.0" width="108" height="38" rx="4" fill="#dc5d5e"><title>100,000 KAS for 7 days: TI 7.1</title></rect>
+<text x="309.0" y="204.0" font-size="13" text-anchor="middle" fill="#191919">7.1</text>
+<rect x="365.0" y="181.0" width="108" height="38" rx="4" fill="#3c3838"><title>100,000 KAS for 90 days: TI 49.7</title></rect>
+<text x="419.0" y="204.0" font-size="13" text-anchor="middle" fill="#ffffff">49.7</text>
+<rect x="475.0" y="181.0" width="108" height="38" rx="4" fill="#248c2d"><title>100,000 KAS for 365 days: TI 80.0</title></rect>
+<text x="529.0" y="204.0" font-size="13" text-anchor="middle" fill="#ffffff">80.0</text>
+<rect x="585.0" y="181.0" width="108" height="38" rx="4" fill="#1b9b29"><title>100,000 KAS for 730 days: TI 88.9</title></rect>
+<text x="639.0" y="204.0" font-size="13" text-anchor="middle" fill="#191919">88.9</text>
+<text x="24" y="244.0" font-size="13" fill="#efefef">250,000 KAS</text>
+<rect x="145.0" y="221.0" width="108" height="38" rx="4" fill="#de5e5f"><title>250,000 KAS for 1 day: TI 6.4</title></rect>
+<text x="199.0" y="244.0" font-size="13" text-anchor="middle" fill="#191919">6.4</text>
+<rect x="255.0" y="221.0" width="108" height="38" rx="4" fill="#994a4b"><title>250,000 KAS for 7 days: TI 32.4</title></rect>
+<text x="309.0" y="244.0" font-size="13" text-anchor="middle" fill="#ffffff">32.4</text>
+<rect x="365.0" y="221.0" width="108" height="38" rx="4" fill="#1e972a"><title>250,000 KAS for 90 days: TI 86.0</title></rect>
+<text x="419.0" y="244.0" font-size="13" text-anchor="middle" fill="#191919">86.0</text>
+<rect x="475.0" y="221.0" width="108" height="38" rx="4" fill="#12a625"><title>250,000 KAS for 365 days: TI 96.2</title></rect>
+<text x="529.0" y="244.0" font-size="13" text-anchor="middle" fill="#191919">96.2</text>
+<rect x="585.0" y="221.0" width="108" height="38" rx="4" fill="#0ea924"><title>250,000 KAS for 730 days: TI 98.0</title></rect>
+<text x="639.0" y="244.0" font-size="13" text-anchor="middle" fill="#191919">98.0</text>
+<text x="24" y="284.0" font-size="13" fill="#efefef">500,000 KAS</text>
+<rect x="145.0" y="261.0" width="108" height="38" rx="4" fill="#ba5354"><title>500,000 KAS for 1 day: TI 21.5</title></rect>
+<text x="199.0" y="284.0" font-size="13" text-anchor="middle" fill="#ffffff">21.5</text>
+<rect x="255.0" y="261.0" width="108" height="38" rx="4" fill="#2f6e32"><title>500,000 KAS for 7 days: TI 65.7</title></rect>
+<text x="309.0" y="284.0" font-size="13" text-anchor="middle" fill="#ffffff">65.7</text>
+<rect x="365.0" y="261.0" width="108" height="38" rx="4" fill="#12a625"><title>500,000 KAS for 90 days: TI 96.1</title></rect>
+<text x="419.0" y="284.0" font-size="13" text-anchor="middle" fill="#191919">96.1</text>
+<rect x="475.0" y="261.0" width="108" height="38" rx="4" fill="#0cab24"><title>500,000 KAS for 365 days: TI 99.0</title></rect>
+<text x="529.0" y="284.0" font-size="13" text-anchor="middle" fill="#191919">99.0</text>
+<rect x="585.0" y="261.0" width="108" height="38" rx="4" fill="#0bab23"><title>500,000 KAS for 730 days: TI 99.5</title></rect>
+<text x="639.0" y="284.0" font-size="13" text-anchor="middle" fill="#191919">99.5</text>
+<text x="24" y="324.0" font-size="13" fill="#efefef">1,000,000 KAS</text>
+<rect x="145.0" y="301.0" width="108" height="38" rx="4" fill="#374337"><title>1,000,000 KAS for 1 day: TI 52.3</title></rect>
+<text x="199.0" y="324.0" font-size="13" text-anchor="middle" fill="#ffffff">52.3</text>
+<rect x="255.0" y="301.0" width="108" height="38" rx="4" fill="#1c9b29"><title>1,000,000 KAS for 7 days: TI 88.5</title></rect>
+<text x="309.0" y="324.0" font-size="13" text-anchor="middle" fill="#191919">88.5</text>
+<rect x="365.0" y="301.0" width="108" height="38" rx="4" fill="#0cab24"><title>1,000,000 KAS for 90 days: TI 99.0</title></rect>
+<text x="419.0" y="324.0" font-size="13" text-anchor="middle" fill="#191919">99.0</text>
+<rect x="475.0" y="301.0" width="108" height="38" rx="4" fill="#0bac23"><title>1,000,000 KAS for 365 days: TI 99.8</title></rect>
+<text x="529.0" y="324.0" font-size="13" text-anchor="middle" fill="#191919">99.8</text>
+<rect x="585.0" y="301.0" width="108" height="38" rx="4" fill="#0aac23"><title>1,000,000 KAS for 730 days: TI 99.9</title></rect>
+<text x="639.0" y="324.0" font-size="13" text-anchor="middle" fill="#191919">99.9</text>
+<rect x="144.00" y="368" width="11.60" height="10" fill="#e96162"/>
+<rect x="155.00" y="368" width="11.60" height="10" fill="#e56061"/>
+<rect x="166.00" y="368" width="11.60" height="10" fill="#e15f60"/>
+<rect x="177.00" y="368" width="11.60" height="10" fill="#dd5d5e"/>
+<rect x="188.00" y="368" width="11.60" height="10" fill="#d85c5d"/>
+<rect x="199.00" y="368" width="11.60" height="10" fill="#d45b5c"/>
+<rect x="210.00" y="368" width="11.60" height="10" fill="#cf595a"/>
+<rect x="221.00" y="368" width="11.60" height="10" fill="#ca5859"/>
+<rect x="232.00" y="368" width="11.60" height="10" fill="#c65657"/>
+<rect x="243.00" y="368" width="11.60" height="10" fill="#c05556"/>
+<rect x="254.00" y="368" width="11.60" height="10" fill="#bb5354"/>
+<rect x="265.00" y="368" width="11.60" height="10" fill="#b65253"/>
+<rect x="276.00" y="368" width="11.60" height="10" fill="#b05051"/>
+<rect x="287.00" y="368" width="11.60" height="10" fill="#aa4f4f"/>
+<rect x="298.00" y="368" width="11.60" height="10" fill="#a44d4e"/>
+<rect x="309.00" y="368" width="11.60" height="10" fill="#9e4b4c"/>
+<rect x="320.00" y="368" width="11.60" height="10" fill="#974a4a"/>
+<rect x="331.00" y="368" width="11.60" height="10" fill="#904848"/>
+<rect x="342.00" y="368" width="11.60" height="10" fill="#884646"/>
+<rect x="353.00" y="368" width="11.60" height="10" fill="#7f4444"/>
+<rect x="364.00" y="368" width="11.60" height="10" fill="#764242"/>
+<rect x="375.00" y="368" width="11.60" height="10" fill="#6c4040"/>
+<rect x="386.00" y="368" width="11.60" height="10" fill="#613e3e"/>
+<rect x="397.00" y="368" width="11.60" height="10" fill="#533c3c"/>
+<rect x="408.00" y="368" width="11.60" height="10" fill="#433939"/>
+<rect x="419.00" y="368" width="11.60" height="10" fill="#373d38"/>
+<rect x="430.00" y="368" width="11.60" height="10" fill="#364637"/>
+<rect x="441.00" y="368" width="11.60" height="10" fill="#354e36"/>
+<rect x="452.00" y="368" width="11.60" height="10" fill="#345536"/>
+<rect x="463.00" y="368" width="11.60" height="10" fill="#335c35"/>
+<rect x="474.00" y="368" width="11.60" height="10" fill="#326234"/>
+<rect x="485.00" y="368" width="11.60" height="10" fill="#306733"/>
+<rect x="496.00" y="368" width="11.60" height="10" fill="#2f6d33"/>
+<rect x="507.00" y="368" width="11.60" height="10" fill="#2e7132"/>
+<rect x="518.00" y="368" width="11.60" height="10" fill="#2c7631"/>
+<rect x="529.00" y="368" width="11.60" height="10" fill="#2b7a30"/>
+<rect x="540.00" y="368" width="11.60" height="10" fill="#2a7f30"/>
+<rect x="551.00" y="368" width="11.60" height="10" fill="#28832f"/>
+<rect x="562.00" y="368" width="11.60" height="10" fill="#26872e"/>
+<rect x="573.00" y="368" width="11.60" height="10" fill="#258a2d"/>
+<rect x="584.00" y="368" width="11.60" height="10" fill="#238e2c"/>
+<rect x="595.00" y="368" width="11.60" height="10" fill="#21922b"/>
+<rect x="606.00" y="368" width="11.60" height="10" fill="#1f952a"/>
+<rect x="617.00" y="368" width="11.60" height="10" fill="#1d982a"/>
+<rect x="628.00" y="368" width="11.60" height="10" fill="#1b9c29"/>
+<rect x="639.00" y="368" width="11.60" height="10" fill="#199f28"/>
+<rect x="650.00" y="368" width="11.60" height="10" fill="#16a227"/>
+<rect x="661.00" y="368" width="11.60" height="10" fill="#13a526"/>
+<rect x="672.00" y="368" width="11.60" height="10" fill="#10a825"/>
+<rect x="683.00" y="368" width="11.60" height="10" fill="#0cab24"/>
+<text x="144.0" y="394" font-size="11" text-anchor="middle" fill="#9c9c9c">0</text>
+<text x="281.5" y="394" font-size="11" text-anchor="middle" fill="#9c9c9c">25</text>
+<text x="419.0" y="394" font-size="11" text-anchor="middle" fill="#9c9c9c">50</text>
+<text x="556.5" y="394" font-size="11" text-anchor="middle" fill="#9c9c9c">75</text>
+<text x="694.0" y="394" font-size="11" text-anchor="middle" fill="#9c9c9c">100</text>
+<text x="24" y="377" font-size="12" fill="#9c9c9c">Trust index</text>
+</svg>
